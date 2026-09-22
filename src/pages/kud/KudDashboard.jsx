@@ -3,16 +3,20 @@ import axios from 'axios';
 import toast from 'react-hot-toast';
 import { 
   Map, FileText, Truck, ShieldCheck, 
-  CheckCircle2, Clock, Satellite, Leaf 
+  CheckCircle2, Clock, Satellite, Leaf, TrendingUp 
 } from 'lucide-react';
 
 // 🌟 1. IMPORT KOMPONEN PETA DI SINI
 import KudMapPanel from '../../components/KudMapPanel';
+// 🌟 2. IMPORT MODAL PORTOFOLIO PETANI (Penilaian Risiko Kredit)
+import PortofolioPetaniModal from '../../components/PortofolioPetaniModal';
 
 export default function KudDashboard() {
   const [activeTab, setActiveTab] = useState('kontrak');
   const [kontrakList, setKontrakList] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  // 🌟 State modal portofolio: { id, nama } petani yang sedang dinilai risikonya
+  const [portofolioAktif, setPortofolioAktif] = useState(null);
 
   const fetchKontrak = async () => {
     try {
@@ -47,17 +51,53 @@ export default function KudDashboard() {
       });
       const ndviRiil = satRes.data.ndvi;
       const jenisSatelit = satRes.data.satelit;
+      const urlGambarBaru = satRes.data.gambar_sawah; // URL Cloudinary hasil scan terbaru
       
       toast.success(`Scan ${jenisSatelit} Sukses! NDVI: ${ndviRiil}`, { id: toastId, duration: 4000 });
 
-      await axios.put(`${import.meta.env.VITE_API_URL}/escrow/${escrowId}/verify-land`, {}, {
+      const verifyRes = await axios.put(`${import.meta.env.VITE_API_URL}/escrow/${escrowId}/verify-land`, {}, {
         withCredentials: true
       });
-      
-      fetchKontrak(); 
+
+      // 🌟 MANUAL STATE UPDATE: render NDVI & gambar Cloudinary baru tanpa menunggu GET /escrow.
+      // Catatan: JANGAN spread verifyRes.data ke item, karena petani_id pada respons PUT belum di-populate.
+      setKontrakList((prev) => prev.map((item) => {
+        if (item._id !== escrowId) return item;
+
+        const profilLama = item.petani_id?.profil_lahan || {};
+
+        return {
+          ...item,
+          // Sinkronkan status terbaru dari backend (verify-land memindahkan status ke 'verifikasi_lahan')
+          status: verifyRes.data?.status || 'verifikasi_lahan',
+          petani_id: {
+            ...item.petani_id,
+            profil_lahan: {
+              ...profilLama,
+              ndvi_score: ndviRiil,
+              gambar_sawah: urlGambarBaru
+            }
+          }
+        };
+      }));
     } catch (error) {
       toast.error(error.response?.data?.pesan || 'Satelit gagal memindai lahan.', { id: toastId });
     }
+  };
+
+  // 🌟 PORTOFOLIO RISIKO: buka modal, lalu modal yang memanggil API detail petani
+  const handleBukaPortofolio = (petaniData) => {
+    const petaniId = typeof petaniData === 'object' ? petaniData?._id : petaniData;
+
+    if (!petaniId || petaniId === 'undefined') {
+      toast.error('Gagal: ID Petani tidak valid atau belum terhubung.');
+      return;
+    }
+
+    setPortofolioAktif({
+      id: petaniId,
+      nama: typeof petaniData === 'object' ? petaniData?.nama : ''
+    });
   };
 
   return (
@@ -199,7 +239,7 @@ export default function KudDashboard() {
                         </div>
                       </div>
 
-                      <div className="flex-shrink-0 w-full md:w-auto mt-4 md:mt-0">
+                      <div className="flex-shrink-0 w-full md:w-auto mt-4 md:mt-0 flex flex-col gap-2">
                         {item.status === 'pending' ? (
                           <button 
                             // 🛡️ PERBAIKAN: Melemparkan seluruh objek item.petani_id
@@ -217,6 +257,14 @@ export default function KudDashboard() {
                             <CheckCircle2 size={18} /> Dana Tervalidasi
                           </div>
                         )}
+
+                        {/* 🌟 TOMBOL BARU: nilai risiko kredit petani (track record + arus kas) */}
+                        <button
+                          onClick={() => handleBukaPortofolio(item.petani_id)}
+                          className="w-full md:w-auto border border-emerald-200 text-emerald-700 hover:bg-emerald-50 px-5 py-3 rounded-xl font-bold text-sm transition flex items-center justify-center gap-2"
+                        >
+                          <TrendingUp size={18} /> Lihat Portofolio Risiko
+                        </button>
                       </div>
                     </div>
 
@@ -256,6 +304,14 @@ export default function KudDashboard() {
         )}
 
       </div>
+
+      {/* 🌟 MODAL PORTOFOLIO PETANI (PENILAIAN RISIKO KREDIT) */}
+      <PortofolioPetaniModal
+        isOpen={!!portofolioAktif}
+        petaniId={portofolioAktif?.id}
+        namaAwal={portofolioAktif?.nama}
+        onClose={() => setPortofolioAktif(null)}
+      />
     </div>
   );
 }

@@ -3,9 +3,11 @@ import axios from 'axios';
 import toast from 'react-hot-toast';
 import { 
   Factory, Banknote, Truck, Activity, PackageCheck, 
-  ShieldCheck, ArrowDownToLine, Clock, CheckCircle2,
-  Gavel, Package, TrendingUp, CheckCircle
+  ShieldCheck, Clock, CheckCircle2,
+  Package, TrendingUp, CheckCircle, Leaf
 } from 'lucide-react';
+// Pastikan path import ini sesuai dengan lokasi komponen yang dibuat Cline sebelumnya
+import PortofolioPetaniModal from '../../components/PortofolioPetaniModal'; 
 
 // Mock Data Logistik Masuk (Inbound) untuk Keperluan Demo
 const inboundLogistics = [
@@ -16,10 +18,12 @@ const inboundLogistics = [
 export default function PabrikDashboard() {
   const [activeTab, setActiveTab] = useState('bursa');
   
-  // State untuk API Bursa Lelang (Menggantikan Escrow Lama)
+  // State untuk API Escrow (Menggantikan Bursa Lelang Lama)
   const [bursaLelang, setBursaLelang] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [bidForm, setBidForm] = useState({ id: null, harga: '' });
+  
+  // State untuk Modal Portofolio Risiko Petani
+  const [portofolioAktif, setPortofolioAktif] = useState(null);
 
   const getAuthConfig = () => {
     const token = localStorage.getItem('token') || localStorage.getItem('token_agrocelebes');
@@ -29,14 +33,17 @@ export default function PabrikDashboard() {
     };
   };
 
-  // Fungsi Mengambil Data Lelang Agregasi KUD
+  // Fungsi Mengambil Data Kontrak Escrow yang Lulus Satelit (Menunggu DP)
   const fetchLelang = async () => {
     setIsLoading(true);
     try {
-      const res = await axios.get(`${import.meta.env.VITE_API_URL}/lelang`, getAuthConfig());
-      setBursaLelang(res.data);
+      // Endpoint diganti ke /escrow
+      const res = await axios.get(`${import.meta.env.VITE_API_URL}/escrow`, getAuthConfig());
+      // Hanya tampilkan yang statusnya sudah diverifikasi lahan oleh KUD
+      const menungguDP = res.data.filter(item => item.status === 'verifikasi_lahan');
+      setBursaLelang(menungguDP);
     } catch (error) {
-      toast.error('Gagal mengambil data bursa lelang.');
+      toast.error('Gagal mengambil data pasokan tervalidasi.');
     } finally {
       setIsLoading(false);
     }
@@ -46,26 +53,40 @@ export default function PabrikDashboard() {
     fetchLelang();
   }, []);
 
-  // Fungsi Eksekusi Penawaran Harga (Bidding)
-  const handleKirimTawaran = async (e, lelangId) => {
-    e.preventDefault();
-    if (!bidForm.harga || bidForm.harga < 5000000) {
-      toast.error('Harga penawaran minimal Rp 5.000.000 / Ton');
+  // Fungsi Eksekusi Kunci DP / Ambil Kontrak
+  const handleKirimTawaran = async (lelangId) => {
+    const tid = toast.loading('Memproses penguncian kontrak & instruksi DP...');
+    try {
+      // Mengubah status escrow dari verifikasi_lahan menjadi dp_locked
+      await axios.put(`${import.meta.env.VITE_API_URL}/escrow/${lelangId}/lock-dp`, {}, getAuthConfig());
+      
+      toast.success('Kontrak terkunci! Pasokan dijamin saat panen tiba.', { id: tid });
+      fetchLelang(); // Refresh data agar kartu hilang dari daftar
+    } catch (error) {
+      // PERBAIKAN: Menangkap pesan error asli dari backend agar tahu penyebab pastinya
+      const errorMsg = error.response?.data?.pesan || error.message || 'Terjadi kesalahan jaringan.';
+      toast.error(`Gagal: ${errorMsg}`, { id: tid });
+      console.error("API Error (lock-dp):", error);
+    }
+  };
+
+  // Fungsi Membuka Modal Portofolio
+  const handleBukaPortofolio = (petaniData) => {
+    // PERBAIKAN: Ekstrak ID dengan lebih aman, baik saat data berupa objek maupun string mentah
+    const petaniId = petaniData && typeof petaniData === 'object' 
+      ? (petaniData._id || petaniData.id) 
+      : petaniData;
+
+    if (!petaniId || petaniId === 'undefined') {
+      toast.error('Gagal: Data Petani tidak valid. ID tidak ditemukan.');
+      console.error("Data petani bermasalah:", petaniData); // Log untuk cek di browser console
       return;
     }
 
-    const tid = toast.loading('Mengirim penawaran harga...');
-    try {
-      await axios.post(`${import.meta.env.VITE_API_URL}/lelang/${lelangId}/bid`, { 
-        harga_per_ton: Number(bidForm.harga) 
-      }, getAuthConfig());
-      
-      toast.success('Penawaran berhasil masuk ke sistem KUD!', { id: tid });
-      setBidForm({ id: null, harga: '' });
-      fetchLelang(); // Refresh data setelah sukses bid
-    } catch (error) {
-      toast.error('Gagal mengirim penawaran.', { id: tid });
-    }
+    setPortofolioAktif({
+      id: petaniId,
+      nama: petaniData && typeof petaniData === 'object' ? (petaniData.nama || 'Profil Petani') : 'Profil Petani'
+    });
   };
 
   return (
@@ -94,7 +115,7 @@ export default function PabrikDashboard() {
               onClick={() => setActiveTab('bursa')}
               className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${activeTab === 'bursa' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
-              <Gavel size={16} /> Bursa Lelang KUD
+              <Leaf size={16} /> Kontrak Pra-Panen
             </button>
             <button 
               onClick={() => setActiveTab('inbound')}
@@ -115,81 +136,73 @@ export default function PabrikDashboard() {
       {/* KONTEN UTAMA */}
       <div className="p-4 sm:p-6 lg:p-8 w-full max-w-7xl mx-auto flex-1">
         
-        {/* TAB 1: BURSA LELANG B2B (REVISI DEEPSEEK) */}
+        {/* TAB 1: KONTRAK PRAPANEN (REVISI JURI) */}
         {activeTab === 'bursa' && (
           <div className="animate-fade-in grid grid-cols-1 lg:grid-cols-3 gap-6">
             
-            {/* KOLOM KIRI: DAFTAR LELANG */}
+            {/* KOLOM KIRI: DAFTAR KONTRAK (ESCROW) MENUNGGU DP */}
             <div className="lg:col-span-2 flex flex-col gap-4">
               <h2 className="text-sm font-black uppercase tracking-widest text-gray-400 mb-2 flex items-center gap-2">
-                <TrendingUp size={16} /> Lelang Agregasi Terbuka
+                <TrendingUp size={16} /> Pasokan Tervalidasi Satelit
               </h2>
               
               {isLoading ? (
                 <div className="py-12 text-center text-indigo-500 font-bold animate-pulse">
-                  Memuat data bursa lelang...
+                  Memuat data pasokan...
                 </div>
               ) : bursaLelang.length === 0 ? (
                 <div className="py-12 text-center text-gray-400 font-bold bg-white rounded-3xl border border-dashed border-gray-300">
                   <Package size={48} className="mx-auto text-gray-300 mb-3" />
-                  Belum ada agregasi panen dari KUD yang mencapai kuota industri.
+                  Belum ada lahan yang lolos verifikasi satelit saat ini.
                 </div>
               ) : (
                 bursaLelang.map((lelang) => (
                   <div key={lelang._id} className="bg-white rounded-3xl border border-gray-200 shadow-sm p-5 sm:p-6 flex flex-col hover:border-indigo-300 transition-colors">
-                    <div className="flex justify-between items-start mb-4">
+                    <div className="flex flex-col sm:flex-row justify-between items-start mb-4 gap-4">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-widest bg-amber-100 text-amber-700 px-2.5 py-1 rounded-md">
-                          Status: {lelang.status}
+                        <span className="text-[10px] font-black uppercase tracking-widest bg-yellow-100 text-yellow-700 px-2.5 py-1 rounded-md">
+                          Menunggu DP Pabrik
                         </span>
-                        <h3 className="text-xl font-black text-gray-900 mt-3">{lelang.komoditas}</h3>
-                        <p className="text-sm font-bold text-gray-500 mt-1">
-                          Dari: <span className="text-indigo-600">KUD {lelang.kud_id?.nama_perusahaan || lelang.kud_id?.nama || 'Anonim'}</span>
-                        </p>
+                        <h3 className="text-xl font-black text-gray-900 mt-3">{lelang.komoditas} - {lelang.tonase} Ton</h3>
+                        <div className="flex items-center gap-3 mt-2">
+                          <p className="text-sm font-bold text-gray-500">
+                            Petani: <span className="text-indigo-600">{lelang.petani_id?.nama || 'Anonim'}</span>
+                          </p>
+                          {/* TOMBOL PORTOFOLIO UNTUK PABRIK */}
+                          <button 
+                            onClick={() => handleBukaPortofolio(lelang.petani_id)}
+                            className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2 py-1 rounded hover:bg-emerald-100 flex items-center gap-1 border border-emerald-200"
+                          >
+                            <TrendingUp size={12}/> Lihat Track Record
+                          </button>
+                        </div>
                       </div>
-                      <div className="text-right bg-indigo-50 p-4 rounded-2xl border border-indigo-100">
-                        <p className="text-[10px] font-black uppercase tracking-widest text-indigo-400">Total Terkumpul</p>
-                        <p className="text-2xl font-black text-indigo-700">{lelang.tonase_terkumpul} <span className="text-sm">Ton</span></p>
-                        <p className="text-[10px] text-indigo-500 mt-1 font-bold">Target Kuota: {lelang.tonase_target} Ton</p>
+                      
+                      <div className="text-right bg-emerald-50 p-4 rounded-2xl border border-emerald-100 w-full sm:w-auto">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Skor Lahan (NDVI)</p>
+                        <p className="text-2xl font-black text-emerald-700">{lelang.petani_id?.profil_lahan?.ndvi_score || '0.00'}</p>
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-4 border-t border-gray-100">
-                      {bidForm.id === lelang._id ? (
-                        <form onSubmit={(e) => handleKirimTawaran(e, lelang._id)} className="flex flex-col sm:flex-row items-end gap-3 bg-slate-50 p-4 rounded-2xl border border-gray-200">
-                          <div className="flex-1 w-full">
-                            <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Harga Penawaran / Ton (Rp)</label>
-                            <input 
-                              type="number" 
-                              autoFocus
-                              value={bidForm.harga}
-                              onChange={(e) => setBidForm({ ...bidForm, harga: e.target.value })}
-                              placeholder="Misal: 7200000" 
-                              className="w-full p-3 bg-white border border-gray-300 rounded-xl font-bold text-gray-800 focus:outline-indigo-500"
-                            />
-                          </div>
-                          <div className="flex gap-2 w-full sm:w-auto mt-2 sm:mt-0">
-                            <button type="button" onClick={() => setBidForm({ id: null, harga: '' })} className="flex-1 px-4 py-3 bg-white border border-gray-300 text-gray-600 font-bold rounded-xl hover:bg-gray-100">
-                              Batal
-                            </button>
-                            <button type="submit" className="flex-[2] px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-md flex items-center justify-center gap-2">
-                              <CheckCircle size={18}/> Kirim Bid
-                            </button>
-                          </div>
-                        </form>
-                      ) : (
-                        <div className="flex justify-between items-center bg-gray-50 p-3 rounded-xl">
-                          <p className="text-xs font-bold text-gray-500 flex items-center gap-1">
-                            <Gavel size={14} className="text-indigo-500"/> {lelang.bids?.length || 0} Pabrik telah menawar
-                          </p>
-                          <button 
-                            onClick={() => setBidForm({ id: lelang._id, harga: '' })}
-                            className="bg-indigo-600 text-white px-6 py-2.5 rounded-lg font-bold text-sm hover:bg-indigo-700 transition shadow-sm"
-                          >
-                            Ikut Penawaran (Bid)
-                          </button>
-                        </div>
-                      )}
+                    {/* TEKS INSENTIF PABRIK */}
+                    <div className="bg-yellow-50 border border-yellow-200 p-4 rounded-xl mb-4">
+                      <p className="text-sm text-yellow-800 font-semibold flex gap-2">
+                        <span>💡</span> 
+                        Kunci DP sekarang untuk menggaransi pasokan bahan baku saat musim paceklik dengan hemat biaya pencarian pasokan 5%.
+                      </p>
+                    </div>
+
+                    <div className="mt-2 pt-4 border-t border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                      <div>
+                        <p className="text-xs font-bold text-gray-500">Nilai Kontrak</p>
+                        <p className="text-lg font-black text-gray-800">Rp {lelang.nilai_kontrak?.toLocaleString('id-ID')}</p>
+                      </div>
+                      <button 
+                        onClick={() => handleKirimTawaran(lelang._id)} 
+                        className="w-full sm:w-auto bg-indigo-600 text-white px-6 py-3 rounded-xl font-bold text-sm hover:bg-indigo-700 transition shadow-sm flex items-center justify-center gap-2"
+                      >
+                        <Banknote size={18} /> Ambil Kontrak & Bayar DP
+                      </button>
                     </div>
                   </div>
                 ))
@@ -199,13 +212,13 @@ export default function PabrikDashboard() {
             {/* KOLOM KANAN: PANEL EDUKASI / SIMULASI */}
             <div className="flex flex-col gap-4">
               <div className="bg-gradient-to-br from-indigo-900 to-blue-900 p-6 rounded-3xl text-white shadow-md">
-                 <h3 className="font-black text-lg mb-2">Simulasi Reverse Auction</h3>
+                 <h3 className="font-black text-lg mb-2">Pre-Harvest Escrow</h3>
                  <p className="text-xs text-indigo-200 mb-4 leading-relaxed">
-                   Sistem menggunakan metode B2B Bidding. KUD akan memilih penawaran harga beli tertinggi demi kesejahteraan petani.
+                   Pasokan dijamin oleh data satelit Sentinel-2 dan diproteksi asuransi Jasindo. Pabrik dapat melihat langsung portofolio petani sebelum menyetujui pendanaan.
                  </p>
                  <div className="bg-white/10 p-4 rounded-xl border border-white/20">
                     <p className="text-[10px] uppercase tracking-widest text-indigo-300 mb-1">Ketentuan Escrow (DP)</p>
-                    <p className="text-sm font-bold leading-relaxed">Pabrik diwajibkan menyetor Down Payment (DP) 30% dari total nilai kontrak setelah KUD menyetujui tawaran Anda.</p>
+                    <p className="text-sm font-bold leading-relaxed">Pabrik diwajibkan menyetor Down Payment (DP) 30% dari total nilai kontrak. Jika terjadi gagal panen (Force Majeure), pokok DP akan dikembalikan oleh asuransi.</p>
                  </div>
               </div>
             </div>
@@ -281,6 +294,14 @@ export default function PabrikDashboard() {
         )}
 
       </div>
+
+      {/* Render Modal Portofolio di Paling Bawah */}
+      <PortofolioPetaniModal 
+        isOpen={!!portofolioAktif} 
+        petaniId={portofolioAktif?.id} 
+        onClose={() => setPortofolioAktif(null)} 
+      />
+
     </div>
   );
 }
