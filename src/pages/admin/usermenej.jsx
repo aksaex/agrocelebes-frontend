@@ -1,11 +1,9 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
-import { useNavigate } from 'react-router-dom';
 import { ShieldAlert, Trash2, Users, Factory, Store, Truck, Sprout, Mail, Phone, MapPin } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function UserMenej() {
-  const navigate = useNavigate();
   const [users, setUsers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
 

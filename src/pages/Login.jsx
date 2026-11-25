@@ -32,7 +32,7 @@ export default function Login() {
           toast.success(`Selamat datang, ${res.data.user.nama}!`, { id: toastId });
           navigate('/dashboard');
         }
-      } catch (error) {
+      } catch {
         toast.error('Gagal masuk dengan Google.', { id: toastId });
       } finally {
         setLoading(false);
@@ -56,7 +56,7 @@ export default function Login() {
       
       localStorage.setItem('user', JSON.stringify(response.data.user)); 
       navigate(response.data.user.role === 'admin' ? '/admin' : '/dashboard');
-    } catch (error) {
+    } catch {
       toast.error('Email atau Password salah!');
     } finally {
       setLoading(false);

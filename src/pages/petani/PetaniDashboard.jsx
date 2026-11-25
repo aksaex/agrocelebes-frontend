@@ -112,7 +112,7 @@ export default function PetaniDashboard() {
       toast.success('Berhasil! Lahan Anda masuk antrean verifikasi satelit KUD.', { id: tid });
       speakNotification('Data lahan berhasil disinkronkan ke pusat. Lahan Anda masuk antrean verifikasi satelit.');
       fetchDashboardData(); 
-    } catch (error) {
+    } catch {
       toast.error('Gagal menyinkronkan data.', { id: tid });
     } finally {
       isSyncingRef.current = false;
@@ -207,7 +207,7 @@ export default function PetaniDashboard() {
       toast.success('Aktivitas berhasil dicatat dan dikunci!', { id: tid });
       setJurnalForm({ ...jurnalForm, catatan: '' });
       fetchDashboardData(); // Refresh data untuk memunculkan jurnal terbaru
-    } catch (error) {
+    } catch {
       toast.error('Gagal menyimpan aktivitas harian.', { id: tid });
     } finally {
       setIsSubmittingJurnal(false);

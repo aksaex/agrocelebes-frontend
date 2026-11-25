@@ -49,7 +49,7 @@ export default function WeatherWidget() {
             try {
               const response = await axios.get(`${import.meta.env.VITE_API_URL}/weather?adm4=${kode}`);
               setWeatherData(response.data);
-            } catch (apiErr) {
+            } catch {
               // Fallback dialihkan ke Barru jika wilayah lain error
               console.warn(`Kode wilayah ${kode} (${namaKota}) direspons error oleh BMKG. Mengalihkan ke data resmi terdekat.`);
               
@@ -64,7 +64,7 @@ export default function WeatherWidget() {
             setLoading(false);
           }
         },
-        (geoError) => {
+        () => {
             setLokasiTerdeteksi("Akses Lokasi Ditolak");
             muatCuacaDefault();
         },

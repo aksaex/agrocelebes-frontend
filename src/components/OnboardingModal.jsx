@@ -42,7 +42,7 @@ export default function OnboardingModal({ isOpen, googleAccessToken, defaultRole
               setOnboardingData(prev => ({ ...prev, alamat: data.display_name }));
               toast.success('Lokasi dikunci! ✅', { id: 'gpsModal' });
             }
-          } catch (error) {
+          } catch {
             toast.error('Gagal memuat teks alamat.', { id: 'gpsModal' });
           }
           setIsLocating(false);
@@ -79,7 +79,7 @@ export default function OnboardingModal({ isOpen, googleAccessToken, defaultRole
 
       onSuccess(res.data);
       toast.success(`Akun berhasil dibuat! Selamat datang, ${res.data.user.nama}!`, { id: toastId });
-    } catch (err) {
+    } catch {
       toast.error('Gagal mengirim data tambahan (nomor sudah ada).', { id: toastId });
     } finally {
       setLoading(false);

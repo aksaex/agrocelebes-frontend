@@ -107,7 +107,7 @@ function App() {
         if (response.data?.user) {
           localStorage.setItem('user', JSON.stringify(response.data.user));
         }
-      } catch (error) {
+      } catch {
         localStorage.removeItem('user');
       } finally {
         setSessionReady(true);

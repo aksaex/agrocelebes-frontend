@@ -24,7 +24,7 @@ export default function KudDashboard() {
         withCredentials: true
       });
       setKontrakList(res.data);
-    } catch (error) {
+    } catch {
       toast.error('Gagal mengambil data kontrak escrow.');
     } finally {
       setIsLoading(false);

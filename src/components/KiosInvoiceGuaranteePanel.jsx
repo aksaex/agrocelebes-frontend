@@ -12,7 +12,7 @@ export default function KiosInvoiceGuaranteePanel() {
     try {
       const response = await axios.get(`${import.meta.env.VITE_API_URL}/escrow`, { withCredentials: true });
       setItems(Array.isArray(response.data) ? response.data : []);
-    } catch (error) {
+    } catch {
       toast.error('Gagal memuat invoice guarantee');
       setItems([]);
     } finally {

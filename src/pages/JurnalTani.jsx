@@ -226,7 +226,7 @@ export default function JurnalTani() {
         });
         toast.success(formKas.jenis_kas === 'pemasukan' ? 'Pemasukan tersimpan!' : 'Pengeluaran tersimpan!');
         fetchJurnalCloud();
-      } catch (error) {
+      } catch {
         toast.error('Gagal mem-backup ke cloud. Menyimpan di Lokal.');
         simpanKelokalDanAntrean(payload, 'kas');
       }
@@ -258,7 +258,7 @@ export default function JurnalTani() {
         });
         toast.success('Jadwal tersimpan di Cloud!');
         fetchJurnalCloud();
-      } catch (error) {
+      } catch {
         simpanKelokalDanAntrean(payload, 'jadwal');
       }
     } else {
@@ -304,7 +304,7 @@ export default function JurnalTani() {
           localStorage.setItem('agro_jadwal', JSON.stringify(filtered));
         }
         toast.success('Data dihapus dari cloud');
-      } catch (error) {
+      } catch {
         toast.error('Gagal menghapus dari cloud');
         return; 
       }
@@ -328,7 +328,7 @@ export default function JurnalTani() {
       await axios.put(`${import.meta.env.VITE_API_URL}/jurnal/${id}`, { status_selesai: !statusSaatIni }, {
         headers: { Authorization: `Bearer ${getToken()}` }
       });
-    } catch (error) {
+    } catch {
       console.error("Gagal update status di cloud");
     }
   };

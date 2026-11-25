@@ -68,12 +68,12 @@ export default function Profile() {
               setFormData(prev => ({ ...prev, alamat: data.display_name }));
               toast.success('Lokasi berhasil diperbarui! ✅', { id: 'gpsProfile' });
             }
-          } catch (error) {
+          } catch {
             toast.error('Gagal memuat teks alamat.', { id: 'gpsProfile' });
           }
           setIsLocating(false);
         },
-        (error) => {
+        () => {
           setIsLocating(false);
           toast.error('Gagal melacak. Pastikan GPS aktif.', { id: 'gpsProfile' });
         }
@@ -105,7 +105,7 @@ export default function Profile() {
       
       toast.success(response.data.pesan, { id: loadingToast });
       localStorage.setItem('user', JSON.stringify({ ...JSON.parse(localStorage.getItem('user')), ...response.data.user }));
-    } catch (error) {
+    } catch {
       toast.error('Gagal menyimpan profil (nomor sudah ada).', { id: loadingToast });
     } finally {
       setIsSaving(false);

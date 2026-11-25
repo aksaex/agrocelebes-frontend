@@ -54,7 +54,7 @@ export default function Register() {
           toast.success(`Selamat datang kembali, ${res.data.user.nama}!`, { id: toastId });
           navigate('/dashboard');
         }
-      } catch (error) {
+      } catch {
         toast.error('Gagal memverifikasi akun Google.', { id: toastId });
       } finally {
         setLoading(false);
@@ -88,7 +88,7 @@ export default function Register() {
               setFormData(prev => ({ ...prev, alamat: data.display_name }));
               toast.success('Lokasi dikunci! ✅', { id: 'gps' });
             }
-          } catch (error) { toast.error('Gagal memuat teks alamat.', { id: 'gps' }); }
+          } catch { toast.error('Gagal memuat teks alamat.', { id: 'gps' }); }
           setIsLocating(false);
         },
         () => { setIsLocating(false); toast.error('Gagal melacak. Pastikan GPS aktif.', { id: 'gps' }); }

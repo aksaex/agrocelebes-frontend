@@ -42,7 +42,7 @@ export default function PabrikDashboard() {
       // Hanya tampilkan yang statusnya sudah diverifikasi lahan oleh KUD
       const menungguDP = res.data.filter(item => item.status === 'verifikasi_lahan');
       setBursaLelang(menungguDP);
-    } catch (error) {
+    } catch {
       toast.error('Gagal mengambil data pasokan tervalidasi.');
     } finally {
       setIsLoading(false);
