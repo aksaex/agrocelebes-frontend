@@ -1,307 +1,323 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
-import { 
-  Factory, Banknote, Truck, Activity, PackageCheck, 
-  ShieldCheck, Clock, CheckCircle2,
-  Package, TrendingUp, CheckCircle, Leaf
+import {
+  Activity,
+  BarChart3,
+  CalendarDays,
+  Factory,
+  Leaf,
+  Loader2,
+  ShieldCheck,
+  Truck,
+  X
 } from 'lucide-react';
-// Pastikan path import ini sesuai dengan lokasi komponen yang dibuat Cline sebelumnya
-import PortofolioPetaniModal from '../../components/PortofolioPetaniModal'; 
+import RoleContractDashboard from '../../components/RoleContractDashboard';
+import KudLogistikPanel from '../../components/KudLogistikPanel';
 
-// Mock Data Logistik Masuk (Inbound) untuk Keperluan Demo
-const inboundLogistics = [
-  { id: 'TRX-9921', vendor: 'PT Lintas Trans Mandiri', armada: 'Truk Fuso (8 Ton)', muatan: 'Jagung Pipil Kuning', eta: 'Hari ini, 16:30 WITA', status: 'Dalam Perjalanan', progress: 65 },
-  { id: 'TRX-9880', vendor: 'Agro Express', armada: 'Truk Tronton (15 Ton)', muatan: 'Gabah Kering Panen', eta: 'Tiba di Gerbang', status: 'Menunggu Bongkar', progress: 100 },
-];
+const initialForm = {
+  kopdes_id: '',
+  kuota_ton: '30',
+  dp_amount_rp: '32435000',
+  luas_inti_ha: '5.5',
+  luas_buffer_ha: '1.5'
+};
+
+function getAuthConfig() {
+  const token = localStorage.getItem('token') || localStorage.getItem('token_agrocelebes');
+  return {
+    withCredentials: true,
+    ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {})
+  };
+}
 
 export default function PabrikDashboard() {
-  const [activeTab, setActiveTab] = useState('bursa');
-  
-  // State untuk API Escrow (Menggantikan Bursa Lelang Lama)
-  const [bursaLelang, setBursaLelang] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  
-  // State untuk Modal Portofolio Risiko Petani
-  const [portofolioAktif, setPortofolioAktif] = useState(null);
-
-  const getAuthConfig = () => {
-    const token = localStorage.getItem('token') || localStorage.getItem('token_agrocelebes');
-    return {
-      withCredentials: true,
-      headers: { Authorization: token ? `Bearer ${token}` : '' }
-    };
-  };
-
-  // Fungsi Mengambil Data Kontrak Escrow yang Lulus Satelit (Menunggu DP)
-  const fetchLelang = async () => {
-    setIsLoading(true);
-    try {
-      // Endpoint diganti ke /escrow
-      const res = await axios.get(`${import.meta.env.VITE_API_URL}/escrow`, getAuthConfig());
-      // Hanya tampilkan yang statusnya sudah diverifikasi lahan oleh KUD
-      const menungguDP = res.data.filter(item => item.status === 'verifikasi_lahan');
-      setBursaLelang(menungguDP);
-    } catch {
-      toast.error('Gagal mengambil data pasokan tervalidasi.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const [activeTab, setActiveTab] = useState('contracts');
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [form, setForm] = useState(initialForm);
+  const [kopdesOptions, setKopdesOptions] = useState([]);
+  const [supplySummary, setSupplySummary] = useState(null);
+  const [supplyContracts, setSupplyContracts] = useState([]);
+  const [isLoadingSupply, setIsLoadingSupply] = useState(false);
 
   useEffect(() => {
-    fetchLelang();
-  }, []);
+    if (activeTab !== 'supply') return undefined;
+    let active = true;
+    setIsLoadingSupply(true);
+    Promise.all([
+      axios.get(`${import.meta.env.VITE_API_URL}/user/klaster/summary`, getAuthConfig()),
+      axios.get(`${import.meta.env.VITE_API_URL}/contracts`, getAuthConfig())
+    ]).then(([summaryResponse, contractsResponse]) => {
+      if (!active) return;
+      setSupplySummary(summaryResponse.data);
+      setSupplyContracts(Array.isArray(contractsResponse.data) ? contractsResponse.data : []);
+    }).catch(error => {
+      if (active) toast.error(error.response?.data?.pesan || 'Gagal memuat intelijen pasokan.');
+    }).finally(() => {
+      if (active) setIsLoadingSupply(false);
+    });
+    return () => { active = false; };
+  }, [activeTab, refreshKey]);
 
-  // Fungsi Eksekusi Kunci DP / Ambil Kontrak
-  const handleKirimTawaran = async (lelangId) => {
-    const tid = toast.loading('Memproses penguncian kontrak & instruksi DP...');
+  const openCreateForm = async () => {
+    setShowCreateForm(true);
     try {
-      // Mengubah status escrow dari verifikasi_lahan menjadi dp_locked
-      await axios.put(`${import.meta.env.VITE_API_URL}/escrow/${lelangId}/lock-dp`, {}, getAuthConfig());
-      
-      toast.success('Kontrak terkunci! Pasokan dijamin saat panen tiba.', { id: tid });
-      fetchLelang(); // Refresh data agar kartu hilang dari daftar
+      const response = await axios.get(`${import.meta.env.VITE_API_URL}/user/kopdes-list`, getAuthConfig());
+      setKopdesOptions(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
-      // PERBAIKAN: Menangkap pesan error asli dari backend agar tahu penyebab pastinya
-      const errorMsg = error.response?.data?.pesan || error.message || 'Terjadi kesalahan jaringan.';
-      toast.error(`Gagal: ${errorMsg}`, { id: tid });
-      console.error("API Error (lock-dp):", error);
+      toast.error(error.response?.data?.pesan || 'Gagal memuat daftar Kopdes.');
     }
   };
 
-  // Fungsi Membuka Modal Portofolio
-  const handleBukaPortofolio = (petaniData) => {
-    // PERBAIKAN: Ekstrak ID dengan lebih aman, baik saat data berupa objek maupun string mentah
-    const petaniId = petaniData && typeof petaniData === 'object' 
-      ? (petaniData._id || petaniData.id) 
-      : petaniData;
-
-    if (!petaniId || petaniId === 'undefined') {
-      toast.error('Gagal: Data Petani tidak valid. ID tidak ditemukan.');
-      console.error("Data petani bermasalah:", petaniData); // Log untuk cek di browser console
-      return;
+  const handleCreateContract = async (event) => {
+    event.preventDefault();
+    setIsSubmitting(true);
+    try {
+      await axios.post(`${import.meta.env.VITE_API_URL}/contracts`, {
+        kopdes_id: form.kopdes_id.trim(),
+        kuota_ton: Number(form.kuota_ton),
+        dp_amount_rp: Number(form.dp_amount_rp),
+        luas_inti_ha: Number(form.luas_inti_ha),
+        luas_buffer_ha: Number(form.luas_buffer_ha)
+      }, getAuthConfig());
+      toast.success('Kontrak maju berhasil dibuat.');
+      setForm(initialForm);
+      setShowCreateForm(false);
+      setRefreshKey((key) => key + 1);
+    } catch (error) {
+      toast.error(error.response?.data?.pesan || 'Gagal membuat kontrak maju.');
+    } finally {
+      setIsSubmitting(false);
     }
+  };
 
-    setPortofolioAktif({
-      id: petaniId,
-      nama: petaniData && typeof petaniData === 'object' ? (petaniData.nama || 'Profil Petani') : 'Profil Petani'
-    });
+  const updateForm = (field) => (event) => {
+    setForm((current) => ({ ...current, [field]: event.target.value }));
   };
 
   return (
-    <div className="flex flex-col font-sans animate-fade-in pb-10 min-h-screen w-full bg-slate-50/50">
-      
-      {/* HEADER STICKY */}
-      <div className="bg-white border-b border-gray-200 sticky top-0 z-20 shadow-sm w-full">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
-          <div className="flex items-center gap-4 text-indigo-900 mb-5">
-            <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100">
+    <div className="flex min-h-screen w-full flex-col animate-fade-in bg-slate-50/50 pb-10 font-sans">
+      <header className="sticky top-0 z-20 w-full border-b border-gray-200 bg-white shadow-sm">
+        <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">
+          <div className="mb-5 flex items-center gap-4 text-indigo-900">
+            <div className="rounded-2xl border border-indigo-100 bg-indigo-50 p-3 text-indigo-600">
               <Factory size={28} />
             </div>
             <div>
-               <h1 className="font-black text-xl md:text-2xl leading-tight">
-                 Dashboard Offtaker (Pabrik)
-               </h1>
-               <p className="text-xs text-gray-500 font-bold uppercase tracking-widest mt-1 flex items-center gap-1">
-                 <ShieldCheck size={14} className="text-emerald-500"/> PT Agro Pangan Nusantara
-               </p>
+              <h1 className="text-xl font-black leading-tight md:text-2xl">Dashboard Offtaker (Pabrik)</h1>
+              <p className="mt-1 flex items-center gap-1 text-xs font-bold uppercase tracking-widest text-gray-500">
+                <ShieldCheck size={14} className="text-emerald-500" /> Kontrak bilateral dan pasokan
+              </p>
             </div>
           </div>
 
-          {/* TAB NAVIGASI */}
-          <div className="flex bg-slate-100 p-1.5 rounded-xl w-full sm:max-w-2xl overflow-x-auto scrollbar-hide">
-            <button 
-              onClick={() => setActiveTab('bursa')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${activeTab === 'bursa' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-            >
-              <Leaf size={16} /> Kontrak Pra-Panen
-            </button>
-            <button 
-              onClick={() => setActiveTab('inbound')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${activeTab === 'inbound' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-            >
+          <nav className="flex w-full overflow-x-auto rounded-xl bg-slate-100 p-1.5 sm:max-w-2xl">
+            <TabButton active={activeTab === 'contracts'} onClick={() => setActiveTab('contracts')}>
+              <Leaf size={16} /> Kontrak Maju
+            </TabButton>
+            <TabButton active={activeTab === 'inbound'} onClick={() => setActiveTab('inbound')}>
               <Truck size={16} /> Inbound Logistik
-            </button>
-            <button 
-              onClick={() => setActiveTab('inventori')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${activeTab === 'inventori' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-            >
+            </TabButton>
+            <TabButton active={activeTab === 'supply'} onClick={() => setActiveTab('supply')}>
+              <BarChart3 size={16} /> Intelijen Pasokan
+            </TabButton>
+            <TabButton active={activeTab === 'inventory'} onClick={() => setActiveTab('inventory')}>
               <Activity size={16} /> Kapasitas Silo
-            </button>
-          </div>
+            </TabButton>
+          </nav>
         </div>
-      </div>
+      </header>
 
-      {/* KONTEN UTAMA */}
-      <div className="p-4 sm:p-6 lg:p-8 w-full max-w-7xl mx-auto flex-1">
-        
-        {/* TAB 1: KONTRAK PRAPANEN (REVISI JURI) */}
-        {activeTab === 'bursa' && (
-          <div className="animate-fade-in grid grid-cols-1 lg:grid-cols-3 gap-6">
-            
-            {/* KOLOM KIRI: DAFTAR KONTRAK (ESCROW) MENUNGGU DP */}
-            <div className="lg:col-span-2 flex flex-col gap-4">
-              <h2 className="text-sm font-black uppercase tracking-widest text-gray-400 mb-2 flex items-center gap-2">
-                <TrendingUp size={16} /> Pasokan Tervalidasi Satelit
-              </h2>
-              
-              {isLoading ? (
-                <div className="py-12 text-center text-indigo-500 font-bold animate-pulse">
-                  Memuat data pasokan...
+      <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8">
+        {activeTab === 'contracts' && (
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-black text-gray-900">Kontrak bilateral Kopdes–Pabrik</h2>
+                <p className="mt-1 text-sm text-gray-500">Buat kontrak, alokasikan input, lalu selesaikan settlement setelah panen.</p>
+              </div>
+              <button
+                type="button"
+                onClick={openCreateForm}
+                className="rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700"
+              >
+                Buat Kontrak Maju
+              </button>
+            </div>
+            <RoleContractDashboard role="pabrik" refreshKey={refreshKey} />
+          </div>
+        )}
+
+        {activeTab === 'inbound' && <KudLogistikPanel role="pabrik" />}
+
+        {activeTab === 'supply' && (
+          <section className="flex flex-col gap-5">
+            <header className="rounded-3xl border border-indigo-100 bg-white p-6 shadow-sm">
+              <div className="flex items-center gap-3">
+                <BarChart3 className="text-indigo-600" size={24} />
+                <div>
+                  <h2 className="text-lg font-black text-gray-900">Intelijen Pasokan B2B</h2>
+                  <p className="text-sm text-gray-500">{supplySummary?.metode_estimasi || 'Proyeksi sementara berbasis LYRI dan kuota kontrak.'}</p>
                 </div>
-              ) : bursaLelang.length === 0 ? (
-                <div className="py-12 text-center text-gray-400 font-bold bg-white rounded-3xl border border-dashed border-gray-300">
-                  <Package size={48} className="mx-auto text-gray-300 mb-3" />
-                  Belum ada lahan yang lolos verifikasi satelit saat ini.
+              </div>
+            </header>
+            {isLoadingSupply ? (
+              <div className="flex justify-center py-10"><Loader2 className="animate-spin text-indigo-600" /></div>
+            ) : (
+              <>
+                <div className="grid gap-3 md:grid-cols-3">
+                  {(supplySummary?.proyeksi_mingguan || []).map(week => (
+                    <article key={week.minggu_panen} className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
+                      <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-indigo-600"><CalendarDays size={14} /> Minggu {week.minggu_panen}</p>
+                      <p className="mt-3 text-2xl font-black text-gray-900">{week.tonase_prediksi_lyri_ton} ton</p>
+                      <p className="mt-1 text-xs text-gray-500">{week.jumlah_kontrak} kontrak · kepatuhan agronomi {week.kepatuhan_agronomi_pct}%</p>
+                    </article>
+                  ))}
+                  {supplySummary?.proyeksi_mingguan?.length === 0 && (
+                    <p className="rounded-2xl border border-dashed border-gray-300 bg-white p-6 text-sm text-gray-500 md:col-span-3">Belum ada kontrak aktif untuk proyeksi pasokan.</p>
+                  )}
                 </div>
-              ) : (
-                bursaLelang.map((lelang) => (
-                  <div key={lelang._id} className="bg-white rounded-3xl border border-gray-200 shadow-sm p-5 sm:p-6 flex flex-col hover:border-indigo-300 transition-colors">
-                    <div className="flex flex-col sm:flex-row justify-between items-start mb-4 gap-4">
-                      <div>
-                        <span className="text-[10px] font-black uppercase tracking-widest bg-yellow-100 text-yellow-700 px-2.5 py-1 rounded-md">
-                          Menunggu DP Pabrik
-                        </span>
-                        <h3 className="text-xl font-black text-gray-900 mt-3">{lelang.komoditas} - {lelang.tonase} Ton</h3>
-                        <div className="flex items-center gap-3 mt-2">
-                          <p className="text-sm font-bold text-gray-500">
-                            Petani: <span className="text-indigo-600">{lelang.petani_id?.nama || 'Anonim'}</span>
-                          </p>
-                          {/* TOMBOL PORTOFOLIO UNTUK PABRIK */}
-                          <button 
-                            onClick={() => handleBukaPortofolio(lelang.petani_id)}
-                            className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2 py-1 rounded hover:bg-emerald-100 flex items-center gap-1 border border-emerald-200"
-                          >
-                            <TrendingUp size={12}/> Lihat Track Record
-                          </button>
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {(supplySummary?.kontrak || []).map(forecast => {
+                    const contract = supplyContracts.find(item => item._id === forecast.contract_id);
+                    return (
+                      <article key={forecast.contract_id} className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-xs font-black uppercase tracking-widest text-indigo-600">{forecast.nomor_kontrak}</p>
+                            <h3 className="mt-1 font-bold text-gray-900">{forecast.komoditas}</h3>
+                          </div>
+                          <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-bold text-gray-700">{contract?.status || forecast.status}</span>
                         </div>
-                      </div>
-                      
-                      <div className="text-right bg-emerald-50 p-4 rounded-2xl border border-emerald-100 w-full sm:w-auto">
-                        <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Skor Lahan (NDVI)</p>
-                        <p className="text-2xl font-black text-emerald-700">{lelang.petani_id?.profil_lahan?.ndvi_score || '0.00'}</p>
-                      </div>
-                    </div>
+                        <div className="mt-4 grid grid-cols-2 gap-3">
+                          <Metric label="Estimasi panen" value={new Date(forecast.estimasi_tanggal_panen).toLocaleDateString('id-ID')} />
+                          <Metric label="Proyeksi tonase" value={`${forecast.tonase_prediksi_lyri_ton} ton`} />
+                          <Metric label="Kepatuhan agronomi" value={`${forecast.kepatuhan_agronomi_pct}%`} />
+                          <Metric label="Kuota kontrak" value={`${contract?.kuota_ton ?? '—'} ton`} />
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </section>
+        )}
 
-                    {/* TEKS INSENTIF PABRIK */}
-                    <div className="bg-yellow-50 border border-yellow-200 p-4 rounded-xl mb-4">
-                      <p className="text-sm text-yellow-800 font-semibold flex gap-2">
-                        <span>💡</span> 
-                        Kunci DP sekarang untuk menggaransi pasokan bahan baku saat musim paceklik dengan hemat biaya pencarian pasokan 5%.
-                      </p>
-                    </div>
+        {activeTab === 'inventory' && (
+          <section className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <SiloCard title="Silo A - Jagung" fill="80%" amount="4.000 / 5.000 Ton Terisi" color="indigo" />
+            <SiloCard title="Silo B - Gabah" fill="45%" amount="2.250 / 5.000 Ton Terisi" color="emerald" />
+          </section>
+        )}
+      </main>
 
-                    <div className="mt-2 pt-4 border-t border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                      <div>
-                        <p className="text-xs font-bold text-gray-500">Nilai Kontrak</p>
-                        <p className="text-lg font-black text-gray-800">Rp {lelang.nilai_kontrak?.toLocaleString('id-ID')}</p>
-                      </div>
-                      <button 
-                        onClick={() => handleKirimTawaran(lelang._id)} 
-                        className="w-full sm:w-auto bg-indigo-600 text-white px-6 py-3 rounded-xl font-bold text-sm hover:bg-indigo-700 transition shadow-sm flex items-center justify-center gap-2"
-                      >
-                        <Banknote size={18} /> Ambil Kontrak & Bayar DP
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* KOLOM KANAN: PANEL EDUKASI / SIMULASI */}
-            <div className="flex flex-col gap-4">
-              <div className="bg-gradient-to-br from-indigo-900 to-blue-900 p-6 rounded-3xl text-white shadow-md">
-                 <h3 className="font-black text-lg mb-2">Pre-Harvest Escrow</h3>
-                 <p className="text-xs text-indigo-200 mb-4 leading-relaxed">
-                   Pasokan dijamin oleh data satelit Sentinel-2 dan diproteksi asuransi Jasindo. Pabrik dapat melihat langsung portofolio petani sebelum menyetujui pendanaan.
-                 </p>
-                 <div className="bg-white/10 p-4 rounded-xl border border-white/20">
-                    <p className="text-[10px] uppercase tracking-widest text-indigo-300 mb-1">Ketentuan Escrow (DP)</p>
-                    <p className="text-sm font-bold leading-relaxed">Pabrik diwajibkan menyetor Down Payment (DP) 30% dari total nilai kontrak. Jika terjadi gagal panen (Force Majeure), pokok DP akan dikembalikan oleh asuransi.</p>
-                 </div>
+      {showCreateForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="presentation">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-contract-title"
+            className="w-full max-w-xl rounded-3xl bg-white p-6 shadow-2xl"
+          >
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="create-contract-title" className="text-xl font-black text-gray-900">Buat Kontrak Maju</h2>
+                <p className="mt-1 text-sm text-gray-500">Pilih Kopdes mitra dan isi parameter kontrak awal.</p>
               </div>
+              <button type="button" onClick={() => setShowCreateForm(false)} aria-label="Tutup form" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
+                <X size={20} />
+              </button>
             </div>
-          </div>
-        )}
-
-        {/* TAB 2: INBOUND LOGISTIK (TIDAK BERUBAH) */}
-        {activeTab === 'inbound' && (
-          <div className="animate-fade-in flex flex-col gap-5">
-            <h2 className="text-lg font-black text-gray-800 mb-2">Pantauan Kedatangan Truk</h2>
-            {inboundLogistics.map((truk) => (
-              <div key={truk.id} className="bg-white rounded-3xl border border-gray-200 shadow-sm p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 hover:border-indigo-300 transition-colors">
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 mb-3">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-md border border-indigo-100">
-                      {truk.id}
-                    </span>
-                    <span className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md border flex items-center gap-1 
-                      ${truk.status === 'Menunggu Bongkar' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>
-                      {truk.status === 'Menunggu Bongkar' ? <PackageCheck size={12}/> : <Clock size={12}/>} {truk.status}
-                    </span>
-                  </div>
-                  <h3 className="text-xl font-black text-gray-900">{truk.muatan}</h3>
-                  <p className="text-sm font-bold text-gray-500 mt-1 flex items-center gap-1.5">
-                    <Truck size={16} className="text-indigo-400"/> {truk.vendor} • {truk.armada}
-                  </p>
-                </div>
-
-                <div className="flex-1 w-full md:max-w-xs">
-                  <div className="flex justify-between text-xs font-bold mb-2">
-                    <span className="text-gray-500">Progres Perjalanan</span>
-                    <span className="text-indigo-600">{truk.progress}%</span>
-                  </div>
-                  <div className="w-full bg-gray-100 rounded-full h-2.5 mb-3">
-                    <div className="bg-indigo-600 h-2.5 rounded-full transition-all duration-1000" style={{ width: `${truk.progress}%` }}></div>
-                  </div>
-                  <p className="text-[11px] font-black uppercase tracking-widest text-gray-400 text-right">
-                    ETA: {truk.eta}
-                  </p>
-                </div>
-
-                {truk.status === 'Menunggu Bongkar' && (
-                  <button className="w-full md:w-auto px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-sm transition-colors shadow-sm whitespace-nowrap">
-                    Konfirmasi Bongkar
-                  </button>
-                )}
+            <form onSubmit={handleCreateContract} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="text-xs font-bold text-gray-700 sm:col-span-2">
+                Kopdes mitra
+                <select required value={form.kopdes_id} onChange={updateForm('kopdes_id')} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500">
+                  <option value="">Pilih Kopdes</option>
+                  {kopdesOptions.map(kopdes => <option key={kopdes._id} value={kopdes._id}>{kopdes.nama || kopdes.nama_perusahaan || kopdes._id}</option>)}
+                </select>
+              </label>
+              <NumberField label="Kuota (ton)" min="0.01" value={form.kuota_ton} onChange={updateForm('kuota_ton')} />
+              <NumberField label="DP (Rp)" min="1" value={form.dp_amount_rp} onChange={updateForm('dp_amount_rp')} />
+              <NumberField label="Luas inti (ha)" min="0" step="0.01" value={form.luas_inti_ha} onChange={updateForm('luas_inti_ha')} />
+              <NumberField label="Luas buffer (ha)" min="0" step="0.01" value={form.luas_buffer_ha} onChange={updateForm('luas_buffer_ha')} />
+              <div className="mt-2 flex gap-3 sm:col-span-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateForm(false)}
+                  disabled={isSubmitting}
+                  className="flex-1 rounded-xl border border-gray-300 px-4 py-3 text-sm font-bold text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex-1 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Menyimpan...' : 'Buat Kontrak'}
+                </button>
               </div>
-            ))}
-          </div>
-        )}
-
-        {/* TAB 3: INVENTORI (TIDAK BERUBAH) */}
-        {activeTab === 'inventori' && (
-          <div className="animate-fade-in grid grid-cols-1 md:grid-cols-2 gap-6">
-             <div className="bg-white rounded-3xl border border-gray-200 shadow-sm p-6 flex flex-col items-center justify-center text-center hover:shadow-md transition">
-                <div className="w-32 h-32 rounded-full border-8 border-indigo-100 flex items-center justify-center mb-4 relative">
-                  <div className="absolute inset-0 border-8 border-indigo-600 rounded-full" style={{ clipPath: 'polygon(0 0, 100% 0, 100% 80%, 0 80%)' }}></div>
-                  <div className="text-2xl font-black text-gray-800">80%</div>
-                </div>
-                <h3 className="font-bold text-lg text-gray-900">Silo A - Jagung</h3>
-                <p className="text-sm text-gray-500 mt-1">4.000 / 5.000 Ton Terisi</p>
-             </div>
-             
-             <div className="bg-white rounded-3xl border border-gray-200 shadow-sm p-6 flex flex-col items-center justify-center text-center hover:shadow-md transition">
-                <div className="w-32 h-32 rounded-full border-8 border-emerald-100 flex items-center justify-center mb-4 relative">
-                  <div className="absolute inset-0 border-8 border-emerald-500 rounded-full" style={{ clipPath: 'polygon(0 0, 100% 0, 100% 45%, 0 45%)' }}></div>
-                  <div className="text-2xl font-black text-gray-800">45%</div>
-                </div>
-                <h3 className="font-bold text-lg text-gray-900">Silo B - Gabah</h3>
-                <p className="text-sm text-gray-500 mt-1">2.250 / 5.000 Ton Terisi</p>
-             </div>
-          </div>
-        )}
-
-      </div>
-
-      {/* Render Modal Portofolio di Paling Bawah */}
-      <PortofolioPetaniModal 
-        isOpen={!!portofolioAktif} 
-        petaniId={portofolioAktif?.id} 
-        onClose={() => setPortofolioAktif(null)} 
-      />
-
+            </form>
+          </section>
+        </div>
+      )}
     </div>
+  );
+}
+
+function Metric({ label, value }) {
+  return (
+    <div className="rounded-xl bg-gray-50 p-3">
+      <p className="text-[9px] font-black uppercase tracking-widest text-gray-500">{label}</p>
+      <p className="mt-1 text-sm font-bold text-gray-900">{value}</p>
+    </div>
+  );
+}
+
+function TabButton({ active, children, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-bold transition-all ${active ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function NumberField({ label, min, step = '1', value, onChange }) {
+  return (
+    <label className="text-xs font-bold text-gray-700">
+      {label}
+      <input
+        type="number"
+        required
+        min={min}
+        step={step}
+        value={value}
+        onChange={onChange}
+        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500"
+      />
+    </label>
+  );
+}
+
+function SiloCard({ title, fill, amount, color }) {
+  const colorStyles = color === 'emerald'
+    ? { border: 'border-emerald-100', ring: 'border-emerald-100', fill: 'border-emerald-500' }
+    : { border: 'border-indigo-100', ring: 'border-indigo-100', fill: 'border-indigo-600' };
+  return (
+    <article className={`flex flex-col items-center justify-center rounded-3xl border ${colorStyles.border} bg-white p-6 text-center shadow-sm`}>
+      <div className={`relative mb-4 flex h-32 w-32 items-center justify-center rounded-full border-8 ${colorStyles.ring}`}>
+        <div className={`absolute inset-0 rounded-full border-8 ${colorStyles.fill}`} style={{ clipPath: `polygon(0 0, 100% 0, 100% ${fill}, 0 ${fill})` }} />
+        <span className="text-2xl font-black text-gray-800">{fill}</span>
+      </div>
+      <h3 className="text-lg font-bold text-gray-900">{title}</h3>
+      <p className="mt-1 text-sm text-gray-500">{amount}</p>
+    </article>
   );
 }

@@ -16,9 +16,7 @@ export default function OnboardingModal({ isOpen, googleAccessToken, defaultRole
   // Fungsi dinamis untuk mengubah teks placeholder sesuai peran
   const getCompanyPlaceholder = (role) => {
     switch (role) {
-      case 'kios': return 'Nama Kios (Misal: Kios Tani Jaya)';
       case 'kud': return 'Nama Koperasi (KUD)';
-      case 'logistik': return 'Nama Vendor / Ekspedisi';
       case 'pabrik': return 'Nama Perusahaan / Instansi';
       default: return 'Nama Perusahaan';
     }
@@ -96,7 +94,7 @@ export default function OnboardingModal({ isOpen, googleAccessToken, defaultRole
 
         <form onSubmit={handleOnboardingSubmit} className="flex flex-col gap-4">
           
-          {/* Dropdown Pemilihan Peran (Mendukung 5 Peran) */}
+          {/* Dropdown pemilihan tiga peran operasional */}
           <div className="flex items-center bg-gray-50 border border-gray-200 rounded-xl p-3 focus-within:bg-white focus-within:border-primary transition">
             <Users size={18} className="text-gray-400 mr-2" />
             <select 
@@ -112,11 +110,9 @@ export default function OnboardingModal({ isOpen, googleAccessToken, defaultRole
               }}
               className="bg-transparent outline-none w-full text-xs font-semibold text-gray-700 cursor-pointer appearance-none"
             >
-              <option value="petani">👨‍🌾 Petani Lokal (Lahan Gurem)</option>
-              <option value="kud">💻 Koperasi Unit Desa (KUD)</option>
-              <option value="pabrik">🏢 Pabrik Offtaker</option>
-              <option value="kios">🏪 Kios Pupuk Mitra</option>
-              <option value="logistik">🚚 Vendor Logistik / Ekspedisi</option>
+              <option value="petani">Petani</option>
+              <option value="kud">Koperasi Desa (Kopdes / KUD)</option>
+              <option value="pabrik">Pabrik Penggilingan</option>
             </select>
           </div>
 

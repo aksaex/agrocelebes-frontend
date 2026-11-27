@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
+import { getSyncQueueCount, OFFLINE_QUEUE_CHANGED_EVENT } from '../utils/offlineDb';
+import { normalizeRole } from '../utils/roles';
 import { 
   LayoutDashboard, 
   MessageSquare, 
@@ -10,7 +12,9 @@ import {
   Calculator,
   BookOpen,
   Users,
-  ShieldCheck
+  ShieldCheck,
+  Wifi,
+  WifiOff
 } from 'lucide-react';
 
 export default function MainLayout({ children }) {
@@ -18,15 +22,16 @@ export default function MainLayout({ children }) {
   const location = useLocation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
+  const [pendingQueueCount, setPendingQueueCount] = useState(0);
   
-  const user = JSON.parse(localStorage.getItem('user'));
+  const storedUser = JSON.parse(localStorage.getItem('user'));
+  const user = storedUser ? { ...storedUser, role: normalizeRole(storedUser.role) } : null;
   
   const dashboardPathByRole = {
     petani: '/petani/dashboard',
     kud: '/kud/dashboard',
     pabrik: '/pabrik/dashboard',
-    kios: '/kios/dashboard',
-    logistik: '/logistik/dashboard', 
     admin: '/admin/dashboard'
   };
 
@@ -42,6 +47,26 @@ export default function MainLayout({ children }) {
   };
 
   const isActive = (path) => location.pathname === path;
+
+  useEffect(() => {
+    const updateNetworkStatus = () => setIsOnline(navigator.onLine);
+    const updateQueueCount = async () => {
+      try {
+        setPendingQueueCount(await getSyncQueueCount());
+      } catch (error) {
+        console.error('Gagal menghitung antrean offline:', error);
+      }
+    };
+    window.addEventListener('online', updateNetworkStatus);
+    window.addEventListener('offline', updateNetworkStatus);
+    window.addEventListener(OFFLINE_QUEUE_CHANGED_EVENT, updateQueueCount);
+    updateQueueCount();
+    return () => {
+      window.removeEventListener('online', updateNetworkStatus);
+      window.removeEventListener('offline', updateNetworkStatus);
+      window.removeEventListener(OFFLINE_QUEUE_CHANGED_EVENT, updateQueueCount);
+    };
+  }, []);
 
   if (!user) return null;
 
@@ -75,7 +100,7 @@ export default function MainLayout({ children }) {
           <button 
             onClick={() => { navigate(dashboardPathByRole[user.role] || '/dashboard'); setIsSidebarOpen(false); }} 
             className={`w-full flex items-center gap-3 p-3 rounded-xl transition font-semibold ${
-              isActive('/dashboard') || isActive('/petani/dashboard') || isActive('/admin/dashboard') || isActive('/kud/dashboard') || isActive('/pabrik/dashboard') || isActive('/kios/dashboard') || isActive('/logistik/dashboard')
+              isActive('/dashboard') || isActive('/petani/dashboard') || isActive('/admin/dashboard') || isActive('/kud/dashboard') || isActive('/pabrik/dashboard')
                 ? 'bg-blue-50 text-blue-700' 
                 : 'text-gray-600 hover:bg-gray-50'
             }`}
@@ -153,7 +178,7 @@ export default function MainLayout({ children }) {
             </button>
             
             <h1 className="font-bold text-green-800 text-lg hidden sm:block">
-              {isActive('/petani/dashboard') || isActive('/admin/dashboard') || isActive('/dashboard') || isActive('/kud/dashboard') || isActive('/pabrik/dashboard') || isActive('/kios/dashboard') || isActive('/logistik/dashboard') ? 'Pusat Kendali Fintech'
+              {isActive('/petani/dashboard') || isActive('/admin/dashboard') || isActive('/dashboard') || isActive('/kud/dashboard') || isActive('/pabrik/dashboard') ? 'Pusat Kendali Fintech'
                 : isActive('/admin/users') ? 'Dashboard Pengawasan BPD' 
                 : isActive('/ai-penyuluh') ? 'AI Penyuluh Pintar' 
                 : isActive('/kalkulator') ? 'Analisis Risiko Pra-Panen' 
@@ -163,38 +188,59 @@ export default function MainLayout({ children }) {
           </div>
 
           {/* User Menu */}
-          <div className="relative">
-            <button 
-              onClick={() => setIsProfileOpen(!isProfileOpen)} 
-              className="flex items-center gap-2 bg-gray-50 border border-gray-200 rounded-full px-3 py-1.5 hover:shadow-sm transition"
+          <div className="flex items-center gap-3">
+            <div
+              role="status"
+              aria-live="polite"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] font-bold sm:px-3 sm:text-xs ${
+                isOnline
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-amber-200 bg-amber-50 text-amber-800'
+              }`}
             >
-              <div className="w-7 h-7 bg-blue-800 rounded-full flex items-center justify-center text-white font-bold text-xs uppercase shadow-inner">
-                {user.nama.charAt(0)}
-              </div>
-              <span className="text-sm font-semibold hidden md:block text-gray-700 truncate max-w-[120px]">
-                {user.nama}
+              {isOnline ? <Wifi size={14} /> : <WifiOff size={14} />}
+              <span className="hidden sm:inline">
+                {!isOnline
+                  ? `Tersimpan di Perangkat (Offline) · ${pendingQueueCount} antrean`
+                  : pendingQueueCount > 0
+                    ? `Menunggu Sinkronisasi (${pendingQueueCount})`
+                    : 'Tersinkronisasi ke Server'}
               </span>
-            </button>
-            
-            {isProfileOpen && (
-              <div className="absolute right-0 mt-3 w-48 bg-white rounded-2xl shadow-xl border border-gray-100 py-2 z-50 overflow-hidden">
-                <div className="px-4 py-2 border-b border-gray-50 text-[10px] text-gray-400 font-bold tracking-widest uppercase mb-1">
-                  Akun {user.role}
+              <span className="sm:hidden">{!isOnline ? `Offline · ${pendingQueueCount}` : pendingQueueCount > 0 ? `Sync · ${pendingQueueCount}` : 'Online'}</span>
+            </div>
+            <div className="relative">
+              <button
+                onClick={() => setIsProfileOpen(!isProfileOpen)}
+                className="flex items-center gap-2 bg-gray-50 border border-gray-200 rounded-full px-3 py-1.5 hover:shadow-sm transition"
+              >
+                <div className="w-7 h-7 bg-blue-800 rounded-full flex items-center justify-center text-white font-bold text-xs uppercase shadow-inner">
+                  {user.nama.charAt(0)}
                 </div>
-                <button 
-                  onClick={() => { navigate('/profile'); setIsProfileOpen(false); }} 
-                  className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 hover:text-blue-700 flex items-center gap-2 transition"
-                >
-                  <User size={16} /> Profil Saya
-                </button>
-                <button 
-                  onClick={handleLogout} 
-                  className="w-full text-left px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 flex items-center gap-2 transition"
-                >
-                  <LogOut size={16} /> Keluar
-                </button>
-              </div>
-            )}
+                <span className="text-sm font-semibold hidden md:block text-gray-700 truncate max-w-[120px]">
+                  {user.nama}
+                </span>
+              </button>
+
+              {isProfileOpen && (
+                <div className="absolute right-0 mt-3 w-48 bg-white rounded-2xl shadow-xl border border-gray-100 py-2 z-50 overflow-hidden">
+                  <div className="px-4 py-2 border-b border-gray-50 text-[10px] text-gray-400 font-bold tracking-widest uppercase mb-1">
+                    Akun {user.role}
+                  </div>
+                  <button
+                    onClick={() => { navigate('/profile'); setIsProfileOpen(false); }}
+                    className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 hover:text-blue-700 flex items-center gap-2 transition"
+                  >
+                    <User size={16} /> Profil Saya
+                  </button>
+                  <button
+                    onClick={handleLogout}
+                    className="w-full text-left px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 flex items-center gap-2 transition"
+                  >
+                    <LogOut size={16} /> Keluar
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 

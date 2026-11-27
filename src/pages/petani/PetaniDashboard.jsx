@@ -7,11 +7,18 @@ import {
 import toast from 'react-hot-toast';
 import WeatherWidget from '../../components/WeatherWidget';
 import { speakNotification } from '../../utils/voiceAssistant';
+import { uploadImage } from '../../utils/uploadImage';
+import {
+  deleteSyncQueueEntry,
+  getSyncQueue,
+  putSyncQueueEntry
+} from '../../utils/offlineDb';
 
 export default function PetaniDashboard() {
   // --- STATE UTAMA ---
   const [profile, setProfile] = useState(null);
   const [escrowContract, setEscrowContract] = useState(null);
+  const [inputAllocations, setInputAllocations] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // --- STATE INPUT GEOTAGGING ---
@@ -26,6 +33,7 @@ export default function PetaniDashboard() {
 
   // --- STATE JURNAL TANI ---
   const [jurnalForm, setJurnalForm] = useState({ aktivitas: 'Pemupukan', catatan: '' });
+  const [jurnalFoto, setJurnalFoto] = useState(null);
   const [isSubmittingJurnal, setIsSubmittingJurnal] = useState(false);
 
   // 🌟 LOGIKA BISNIS: Cek apakah ada kontrak aktif (belum selesai)
@@ -35,9 +43,10 @@ export default function PetaniDashboard() {
   // 🌟 KUNCI KEAMANAN
   const getAuthConfig = () => {
     const token = localStorage.getItem('token') || localStorage.getItem('token_agrocelebes'); 
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
     return {
       withCredentials: true,
-      headers: { Authorization: token ? `Bearer ${token}` : '' }
+      headers
     };
   };
 
@@ -45,16 +54,28 @@ export default function PetaniDashboard() {
   const fetchDashboardData = async () => {
     setLoading(true);
     try {
-      const profileRes = await axios.get(`${import.meta.env.VITE_API_URL}/user/profile`, getAuthConfig());
+      const [profileRes, escrowRes, allocationRes] = await Promise.all([
+        axios.get(`${import.meta.env.VITE_API_URL}/user/profile`, getAuthConfig()),
+        axios.get(`${import.meta.env.VITE_API_URL}/escrow/petani-aktif`, getAuthConfig()),
+        axios.get(`${import.meta.env.VITE_API_URL}/contracts/petani/my-allocations`, getAuthConfig())
+      ]);
       setProfile(profileRes.data);
+      setInputAllocations(Array.isArray(allocationRes.data) ? allocationRes.data : []);
 
       if (profileRes.data?.koordinat_lokasi?.lat && profileRes.data?.koordinat_lokasi?.lng) {
         setLatitude(profileRes.data.koordinat_lokasi.lat);
         setLongitude(profileRes.data.koordinat_lokasi.lng);
       }
 
-      const escrowRes = await axios.get(`${import.meta.env.VITE_API_URL}/escrow/petani-aktif`, getAuthConfig());
-      setEscrowContract(escrowRes.data);
+      if (escrowRes.data?._id) {
+        const jurnalRes = await axios.get(
+          `${import.meta.env.VITE_API_URL}/escrow/${escrowRes.data._id}/jurnal`,
+          getAuthConfig()
+        );
+        setEscrowContract({ ...escrowRes.data, jurnal_tani: jurnalRes.data });
+      } else {
+        setEscrowContract(escrowRes.data);
+      }
     } catch (err) {
       console.error("Detail Error Sinkronisasi:", err);
       const pesanError = err.response?.data?.pesan || err.response?.data?.message || "Gagal terhubung ke server.";
@@ -68,14 +89,35 @@ export default function PetaniDashboard() {
   useEffect(() => {
     fetchDashboardData();
 
-    // Cek apakah ada antrean koordinat saat offline sebelumnya
-    const savedPending = localStorage.getItem('agro_pending_geotag');
-    if (savedPending) {
-      const parsed = JSON.parse(savedPending);
-      setPendingGeotag(parsed);
-      setLatitude(parsed.lat);
-      setLongitude(parsed.lng);
-    }
+    const loadPendingGeotag = async () => {
+      try {
+        let queue = await getSyncQueue();
+        let pending = queue.find(entry => entry.queue_type === 'geotag');
+        if (!pending) {
+          const legacyData = JSON.parse(localStorage.getItem('agro_pending_geotag') || 'null');
+          if (legacyData) {
+            const idempotencyKey = crypto.randomUUID();
+            pending = {
+              idempotency_key: idempotencyKey,
+              queue_type: 'geotag',
+              payload: { ...legacyData, idempotency_key: idempotencyKey },
+              created_at: new Date().toISOString()
+            };
+            await putSyncQueueEntry(pending);
+            localStorage.removeItem('agro_pending_geotag');
+          }
+        }
+        if (pending) {
+          setPendingGeotag(pending);
+          setLatitude(pending.payload.lat);
+          setLongitude(pending.payload.lng);
+        }
+      } catch (error) {
+        console.error('Gagal memuat antrean geotag IndexedDB:', error);
+        toast.error('Gagal membuka penyimpanan offline pada perangkat.');
+      }
+    };
+    loadPendingGeotag();
 
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
@@ -92,7 +134,7 @@ export default function PetaniDashboard() {
   // 2. AUTO-SYNC SAAT SINYAL KEMBALI
   useEffect(() => {
     if (isOnline && pendingGeotag && !isSyncingRef.current) {
-      syncGeotagKeCloud(pendingGeotag);
+      syncGeotagKeCloud(pendingGeotag.payload);
     }
   }, [isOnline, pendingGeotag]);
 
@@ -101,19 +143,33 @@ export default function PetaniDashboard() {
     isSyncingRef.current = true;
     setIsSyncing(true);
     const tid = toast.loading('Menyinkronkan antrean data lahan ke satelit...');
+    const idempotencyKey = dataKoordinat.idempotency_key || crypto.randomUUID();
+    const queueEntry = {
+      idempotency_key: idempotencyKey,
+      queue_type: 'geotag',
+      payload: {
+        lat: Number(dataKoordinat.lat),
+        lng: Number(dataKoordinat.lng),
+        idempotency_key: idempotencyKey
+      },
+      created_at: new Date().toISOString()
+    };
 
     try {
-      await axios.post(`${import.meta.env.VITE_API_URL}/user/geotag`, dataKoordinat, getAuthConfig());
+      await putSyncQueueEntry(queueEntry);
+      setPendingGeotag(queueEntry);
+      await axios.post(`${import.meta.env.VITE_API_URL}/user/geotag`, queueEntry.payload, getAuthConfig());
 
-      // Bersihkan antrean offline
-      localStorage.removeItem('agro_pending_geotag');
+      await deleteSyncQueueEntry(idempotencyKey);
       setPendingGeotag(null);
 
       toast.success('Berhasil! Lahan Anda masuk antrean verifikasi satelit KUD.', { id: tid });
       speakNotification('Data lahan berhasil disinkronkan ke pusat. Lahan Anda masuk antrean verifikasi satelit.');
       fetchDashboardData(); 
-    } catch {
-      toast.error('Gagal menyinkronkan data.', { id: tid });
+    } catch (error) {
+      console.error('Gagal menyinkronkan geotag:', error);
+      toast.error('Gagal menyinkronkan data. Tersimpan pada antrean perangkat.', { id: tid });
+      setPendingGeotag(queueEntry);
     } finally {
       isSyncingRef.current = false;
       setIsSyncing(false);
@@ -140,14 +196,26 @@ export default function PetaniDashboard() {
         setLatitude(lat);
         setLongitude(lng);
 
-        const dataBaru = { lat: parseFloat(lat), lng: parseFloat(lng) };
+        const dataBaru = {
+          lat: parseFloat(lat),
+          lng: parseFloat(lng),
+          idempotency_key: crypto.randomUUID()
+        };
 
         if (isOnline) {
           syncGeotagKeCloud(dataBaru);
         } else {
           // MODE OFFLINE: Simpan di HP dulu
-          localStorage.setItem('agro_pending_geotag', JSON.stringify(dataBaru));
-          setPendingGeotag(dataBaru);
+          const queueEntry = {
+            idempotency_key: dataBaru.idempotency_key,
+            queue_type: 'geotag',
+            payload: dataBaru,
+            created_at: new Date().toISOString()
+          };
+          putSyncQueueEntry(queueEntry).then(() => setPendingGeotag(queueEntry)).catch(error => {
+            console.error('Gagal menyimpan geotag offline:', error);
+            toast.error('Gagal menyimpan lokasi offline.');
+          });
           toast.success('Tersimpan di HP (Mode Offline). Menunggu sinyal...', { id: 'gps' });
           speakNotification('Tidak ada sinyal internet. Koordinat lahan disimpan sementara di HP. Sistem akan otomatis mengirim saat sinyal kembali.');
         }
@@ -167,15 +235,29 @@ export default function PetaniDashboard() {
       return;
     }
 
-    const dataBaru = { lat: parseFloat(latitude), lng: parseFloat(longitude) };
+    const dataBaru = {
+      lat: parseFloat(latitude),
+      lng: parseFloat(longitude),
+      idempotency_key: crypto.randomUUID()
+    };
 
     if (isOnline) {
       syncGeotagKeCloud(dataBaru);
     } else {
-      localStorage.setItem('agro_pending_geotag', JSON.stringify(dataBaru));
-      setPendingGeotag(dataBaru);
-      toast.success('Offline! Pemetaan lahan disimpan lokal di memori HP.');
-      speakNotification('Disimpan lokal. Menunggu jaringan internet kembali normal.');
+      const queueEntry = {
+        idempotency_key: dataBaru.idempotency_key,
+        queue_type: 'geotag',
+        payload: dataBaru,
+        created_at: new Date().toISOString()
+      };
+      putSyncQueueEntry(queueEntry).then(() => {
+        setPendingGeotag(queueEntry);
+        toast.success('Offline! Pemetaan lahan disimpan lokal di memori HP.');
+        speakNotification('Disimpan lokal. Menunggu jaringan internet kembali normal.');
+      }).catch(error => {
+        console.error('Gagal menyimpan geotag offline:', error);
+        toast.error('Gagal menyimpan lokasi offline.');
+      });
     }
   };
 
@@ -203,12 +285,20 @@ export default function PetaniDashboard() {
     setIsSubmittingJurnal(true);
     const tid = toast.loading('Menyimpan log aktivitas ke dalam blockchain...');
     try {
-      await axios.post(`${import.meta.env.VITE_API_URL}/escrow/${escrowContract._id}/jurnal`, jurnalForm, getAuthConfig());
+      const idempotencyKey = crypto.randomUUID();
+      const fotoBukti = jurnalFoto ? await uploadImage(jurnalFoto) : undefined;
+      await axios.post(`${import.meta.env.VITE_API_URL}/escrow/${escrowContract._id}/jurnal`, {
+        ...jurnalForm,
+        ...(fotoBukti ? { foto_bukti: fotoBukti } : {}),
+        idempotency_key: idempotencyKey
+      }, getAuthConfig());
       toast.success('Aktivitas berhasil dicatat dan dikunci!', { id: tid });
       setJurnalForm({ ...jurnalForm, catatan: '' });
+      setJurnalFoto(null);
       fetchDashboardData(); // Refresh data untuk memunculkan jurnal terbaru
-    } catch {
-      toast.error('Gagal menyimpan aktivitas harian.', { id: tid });
+    } catch (error) {
+      const message = error.response?.data?.pesan || error.message || 'Gagal menyimpan aktivitas harian.';
+      toast.error(message, { id: tid });
     } finally {
       setIsSubmittingJurnal(false);
     }
@@ -268,15 +358,18 @@ export default function PetaniDashboard() {
               </p>
               <p className="text-xs text-gray-500 mt-2">Luas Lahan Terdaftar: <strong>{profile?.profil_lahan?.luas_lahan_ha || 0} Ha</strong></p>
               
-              {/* 🌟 KOMPONEN BARU: INDIKATOR AGROSCORE DARI SATELIT */}
-              {profile?.profil_lahan?.agro_score_final && (
+              {profile?.lyri_terakhir?.skor_akhir !== undefined && (
                 <div className="mt-3 bg-gradient-to-r from-emerald-50 to-green-50 p-3 rounded-xl border border-emerald-100 flex justify-between items-center animate-fade-in">
                   <div>
-                    <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Skor Kredit AgroScore</span>
-                    <p className="text-xs font-bold text-gray-700 mt-0.5">{profile.profil_lahan.agro_kategori}</p>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Land & Yield Readiness Index</span>
+                    <p className="text-xs font-bold text-gray-700 mt-0.5">
+                      Vegetasi {profile.lyri_terakhir.breakdown?.vegetasi ?? 50}
+                      {' · '}Agroklimat {profile.lyri_terakhir.breakdown?.agroklimat ?? 50}
+                      {' · '}Portofolio {profile.lyri_terakhir.breakdown?.portofolio ?? 50}
+                    </p>
                   </div>
                   <div className="bg-white px-3 py-2 rounded-lg border border-emerald-200 shadow-sm flex items-center gap-2">
-                    <span className="text-xl font-black text-emerald-700">{profile.profil_lahan.agro_score_final}</span>
+                    <span className="text-xl font-black text-emerald-700">{profile.lyri_terakhir.skor_akhir}</span>
                     <span className="text-[10px] text-gray-400 font-bold mt-1">/ 100</span>
                   </div>
                 </div>
@@ -467,6 +560,16 @@ export default function PetaniDashboard() {
                 />
               </div>
             </div>
+            <label className="mb-4 block">
+              <span className="text-[10px] font-black uppercase tracking-widest text-gray-500">Foto bukti (opsional)</span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(e) => setJurnalFoto(e.target.files?.[0] || null)}
+                className="mt-1.5 block w-full text-sm text-gray-600"
+              />
+            </label>
             <button 
               type="submit" 
               disabled={isSubmittingJurnal}
@@ -488,6 +591,7 @@ export default function PetaniDashboard() {
                     <p className="text-sm font-bold text-gray-800">{jurnal.aktivitas}</p>
                     <p className="text-xs text-gray-500 mt-0.5">{jurnal.catatan}</p>
                     <p className="text-[10px] text-gray-400 mt-1">{new Date(jurnal.tanggal).toLocaleString('id-ID')}</p>
+                    {jurnal.foto_bukti && <a className="mt-2 inline-block text-xs font-bold text-emerald-700 underline" href={jurnal.foto_bukti} target="_blank" rel="noreferrer">Lihat foto bukti</a>}
                   </div>
                   <span className={`text-[10px] font-black uppercase tracking-widest px-2 py-1 rounded-md border ${jurnal.diverifikasi_kud ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>
                     {jurnal.diverifikasi_kud ? 'Terverifikasi' : 'Menunggu KUD'}
@@ -498,6 +602,48 @@ export default function PetaniDashboard() {
           </div>
         </div>
       )}
+
+      <section className="rounded-3xl border border-emerald-100 bg-white p-6 shadow-sm">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-black text-gray-900">Alokasi Modal Input Saya</h2>
+            <p className="mt-1 text-xs text-gray-500">Kuota saprotan dan talangan upah beserta status penyaluran fisiknya.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => speakNotification(inputAllocations.length
+              ? inputAllocations.map(allocation => `${allocation.jenis.replace(/_/g, ' ')} senilai ${Number(allocation.jumlah_rp).toLocaleString('id-ID')} rupiah, status ${allocation.status}`).join('. ')
+              : 'Belum ada alokasi modal input untuk Anda.')}
+            className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700"
+          >
+            <Volume2 size={15} /> Dengarkan
+          </button>
+        </div>
+        {inputAllocations.length === 0 ? (
+          <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-500">Belum ada alokasi modal input pada workspace Anda.</p>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-2">
+            {inputAllocations.map(allocation => (
+              <article key={allocation._id} className="rounded-2xl border border-gray-100 bg-gray-50 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-widest text-emerald-700">{allocation.jenis.replace(/_/g, ' ')}</p>
+                    <p className="mt-1 font-bold text-gray-900">{allocation.contract_id?.nomor_kontrak || 'Kontrak maju'}</p>
+                  </div>
+                  <span className={`rounded-full px-3 py-1 text-[10px] font-black uppercase ${allocation.status === 'delivered' ? 'bg-emerald-100 text-emerald-700' : allocation.status === 'settled' ? 'bg-blue-100 text-blue-700' : 'bg-amber-100 text-amber-700'}`}>
+                    {allocation.status === 'delivered' ? 'Tersalurkan' : allocation.status === 'settled' ? 'Lunas' : 'Menunggu serah'}
+                  </span>
+                </div>
+                <p className="mt-3 text-sm text-gray-600">
+                  Rp {Number(allocation.jumlah_rp).toLocaleString('id-ID')}
+                  {allocation.kuantitas_fisik ? ` · ${allocation.kuantitas_fisik} ${allocation.satuan}` : ''}
+                </p>
+                {allocation.delivery_note && <p className="mt-2 text-xs text-gray-500">{allocation.delivery_note}</p>}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
 
     </div>
   );

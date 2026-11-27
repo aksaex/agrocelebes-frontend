@@ -1,11 +1,19 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { BookOpen, Wallet, CalendarDays, Plus, Trash2, CheckCircle2, Circle, Sprout, CloudSnow, WifiOff, RefreshCcw, TrendingUp, TrendingDown, DollarSign } from 'lucide-react';
 import toast from 'react-hot-toast';
+import {
+  deleteSyncQueueEntry,
+  getOfflineCache,
+  getSyncQueue,
+  putSyncQueueEntry,
+  setOfflineCache
+} from '../utils/offlineDb';
+
+const apiUrl = import.meta.env.VITE_API_URL || '/api';
 
 export default function JurnalTani() {
-  const navigate = useNavigate();
   const location = useLocation();
   const [activeTab, setActiveTab] = useState(location.state?.activeTab || 'kas');
   const [isLoading, setIsLoading] = useState(true);
@@ -27,11 +35,148 @@ export default function JurnalTani() {
   const [formKas, setFormKas] = useState({ tanggal: '', deskripsi: '', nominal: '', jenis_kas: 'pengeluaran' });
   const [formJadwal, setFormJadwal] = useState({ tanggal: '', kegiatan: '' });
 
-  const getToken = () => localStorage.getItem('token');
+  const fetchJurnalCloud = useCallback(async () => {
+    try {
+      const res = await axios.get(`${apiUrl}/jurnal`, { withCredentials: true });
+      
+      const dataKas = res.data.filter(item => item.tipe === 'kas');
+      const dataJadwal = res.data.filter(item => item.tipe === 'jadwal').sort((a, b) => new Date(a.tanggal) - new Date(b.tanggal));
+      
+      setKasList(dataKas);
+      setJadwalList(dataJadwal);
+      await Promise.all([
+        setOfflineCache('agro_kas', dataKas),
+        setOfflineCache('agro_jadwal', dataJadwal)
+      ]);
+      
+    } catch (error) {
+      console.error("Gagal sinkron cloud:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   // ==========================================
-  // 1. LISTENER JARINGAN & LOAD AWAL
+  // 3. FUNGSI SINKRONISASI (CEGAH DUPLIKASI)
   // ==========================================
+  const syncDataLokalKeCloud = useCallback(async () => {
+    if (!isOnline || isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    setIsSyncing(true);
+    try {
+      const queue = await getSyncQueue();
+      const currentUnsynced = queue.filter(entry => entry.queue_type === 'jurnal');
+      if (currentUnsynced.length === 0) {
+        if (!hasFetchedAfterSyncRef.current) {
+          hasFetchedAfterSyncRef.current = true;
+          await fetchJurnalCloud();
+        }
+        return;
+      }
+
+      const successItems = [];
+      const failedItems = [];
+      for (const entry of currentUnsynced) {
+        try {
+          await axios.post(`${apiUrl}/jurnal`, {
+            ...entry.payload,
+            idempotency_key: entry.idempotency_key
+          }, { withCredentials: true });
+          await deleteSyncQueueEntry(entry.idempotency_key);
+          successItems.push(entry.payload);
+        } catch (error) {
+          console.error('Gagal kirim data antrean:', error);
+          failedItems.push(entry.payload);
+        }
+      }
+
+      const remainingQueue = (await getSyncQueue()).filter(entry => entry.queue_type === 'jurnal');
+      const remainingUnsynced = remainingQueue.map(entry => entry.payload);
+      setUnsyncedData(remainingUnsynced);
+      if (successItems.length > 0) {
+        if (remainingUnsynced.length === 0) {
+          toast.success(`${successItems.length} catatan offline berhasil masuk Cloud!`);
+          hasFetchedAfterSyncRef.current = false;
+          await fetchJurnalCloud();
+        } else {
+          toast.error(`${successItems.length} tersinkron, ${failedItems.length} gagal. Akan dicoba lagi nanti.`);
+        }
+
+        const cachedKas = await getOfflineCache('agro_kas') || [];
+        const cachedJadwal = await getOfflineCache('agro_jadwal') || [];
+        const updatedKasList = cachedKas.filter(kas =>
+          !successItems.some(success => success._id === kas._id)
+        );
+        const updatedJadwalList = cachedJadwal.filter(jadwal =>
+          !successItems.some(success => success._id === jadwal._id)
+        );
+        setKasList(updatedKasList);
+        setJadwalList(updatedJadwalList);
+        await Promise.all([
+          setOfflineCache('agro_kas', updatedKasList),
+          setOfflineCache('agro_jadwal', updatedJadwalList)
+        ]);
+      } else if (failedItems.length > 0) {
+        toast.error('Gagal menyinkronkan data. Coba lagi nanti.');
+      }
+    } catch (error) {
+      console.error('Gagal membaca antrean IndexedDB:', error);
+      toast.error('Gagal mengakses antrean sinkronisasi perangkat.');
+    } finally {
+      isSyncingRef.current = false;
+      setIsSyncing(false);
+    }
+  }, [fetchJurnalCloud, isOnline]);
+
+  const loadDataLokal = useCallback(async () => {
+    try {
+      let localKas = await getOfflineCache('agro_kas');
+      let localJadwal = await getOfflineCache('agro_jadwal');
+      if (!localKas) {
+        localKas = JSON.parse(localStorage.getItem('agro_kas') || 'null');
+        if (localKas) await setOfflineCache('agro_kas', localKas);
+      }
+      if (!localJadwal) {
+        localJadwal = JSON.parse(localStorage.getItem('agro_jadwal') || 'null');
+        if (localJadwal) await setOfflineCache('agro_jadwal', localJadwal);
+      }
+      if (localKas) setKasList(localKas);
+      if (localJadwal) setJadwalList(localJadwal);
+
+      const legacyQueue = JSON.parse(localStorage.getItem('agro_unsynced') || '[]');
+      for (const item of legacyQueue) {
+        const idempotencyKey = item.idempotency_key || crypto.randomUUID();
+        await putSyncQueueEntry({
+          idempotency_key: idempotencyKey,
+          queue_type: 'jurnal',
+          payload: { ...item, _id: item._id || `temp_${idempotencyKey}`, idempotency_key: idempotencyKey },
+          created_at: new Date().toISOString()
+        });
+      }
+      if (legacyQueue.length > 0) localStorage.removeItem('agro_unsynced');
+      localStorage.removeItem('agro_kas');
+      localStorage.removeItem('agro_jadwal');
+
+      const pending = (await getSyncQueue())
+        .filter(entry => entry.queue_type === 'jurnal')
+        .map(entry => entry.payload);
+      setUnsyncedData(pending);
+      if (navigator.onLine) {
+        if (pending.length > 0) await syncDataLokalKeCloud();
+        else {
+          hasFetchedAfterSyncRef.current = true;
+          await fetchJurnalCloud();
+        }
+      } else {
+        setIsLoading(false);
+      }
+    } catch (error) {
+      console.error('Gagal memuat data offline dari IndexedDB:', error);
+      toast.error('Gagal membuka penyimpanan offline pada perangkat.');
+      setIsLoading(false);
+    }
+  }, [fetchJurnalCloud, syncDataLokalKeCloud]);
+
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
@@ -41,23 +186,15 @@ export default function JurnalTani() {
       setIsOnline(false);
       toast.error('Koneksi terputus. Beralih ke Mode Offline.');
     };
-
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-
-    if (!getToken()) {
-      navigate('/login');
-    } else {
-      loadDataLokal();
-    }
-
+    loadDataLokal();
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [navigate]);
+  }, [loadDataLokal]);
 
-  // 👇 EFEK SINKRONISASI ANTI DOUBLE FETCH
   useEffect(() => {
     if (isOnline && unsyncedData.length > 0 && !isSyncingRef.current) {
       syncDataLokalKeCloud();
@@ -67,141 +204,34 @@ export default function JurnalTani() {
     } else if (!isOnline) {
       hasFetchedAfterSyncRef.current = false;
     }
-  }, [isOnline, unsyncedData.length]);
-
-  const loadDataLokal = () => {
-    const localKas = localStorage.getItem('agro_kas');
-    const localJadwal = localStorage.getItem('agro_jadwal');
-    const localUnsynced = localStorage.getItem('agro_unsynced');
-    
-    if (localKas) setKasList(JSON.parse(localKas));
-    if (localJadwal) setJadwalList(JSON.parse(localJadwal));
-    if (localUnsynced) setUnsyncedData(JSON.parse(localUnsynced));
-
-    if (navigator.onLine) {
-      if (!localUnsynced || JSON.parse(localUnsynced).length === 0) {
-        hasFetchedAfterSyncRef.current = true;
-        fetchJurnalCloud();
-      } else {
-        syncDataLokalKeCloud();
-      }
-    } else {
-      setIsLoading(false);
-    }
-  };
-
-  const fetchJurnalCloud = async () => {
-    try {
-      const res = await axios.get(`${import.meta.env.VITE_API_URL}/jurnal`, {
-        headers: { Authorization: `Bearer ${getToken()}` }
-      });
-      
-      const dataKas = res.data.filter(item => item.tipe === 'kas');
-      const dataJadwal = res.data.filter(item => item.tipe === 'jadwal').sort((a, b) => new Date(a.tanggal) - new Date(b.tanggal));
-      
-      setKasList(dataKas);
-      setJadwalList(dataJadwal);
-      localStorage.setItem('agro_kas', JSON.stringify(dataKas));
-      localStorage.setItem('agro_jadwal', JSON.stringify(dataJadwal));
-      
-    } catch (error) {
-      console.error("Gagal sinkron cloud:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // ==========================================
-  // 3. FUNGSI SINKRONISASI (CEGAH DUPLIKASI)
-  // ==========================================
-  const syncDataLokalKeCloud = async () => {
-    if (!isOnline || isSyncingRef.current) return;
-    
-    const currentUnsynced = JSON.parse(localStorage.getItem('agro_unsynced')) || [];
-    if (currentUnsynced.length === 0) {
-      if (!hasFetchedAfterSyncRef.current) {
-        hasFetchedAfterSyncRef.current = true;
-        fetchJurnalCloud();
-      }
-      return;
-    }
-
-    isSyncingRef.current = true;
-    setIsSyncing(true);
-    
-    const successItems = [];
-    const failedItems = [];
-
-    for (const item of currentUnsynced) {
-      try {
-        const payload = { ...item };
-        delete payload._id; 
-        delete payload.synced; 
-
-        await axios.post(`${import.meta.env.VITE_API_URL}/jurnal`, payload, {
-          headers: { Authorization: `Bearer ${getToken()}` }
-        });
-        successItems.push(item);
-      } catch (error) {
-        console.error("Gagal kirim data antrean:", error);
-        failedItems.push(item);
-      }
-    }
-
-    // 👇 HANYA HAPUS DATA YANG SUKSES DARI ANTREAN
-    if (successItems.length > 0) {
-      const remainingUnsynced = failedItems;
-      setUnsyncedData(remainingUnsynced);
-      
-      if (remainingUnsynced.length === 0) {
-        localStorage.removeItem('agro_unsynced');
-        toast.success(`${successItems.length} catatan offline berhasil masuk Cloud!`);
-        
-        hasFetchedAfterSyncRef.current = false;
-        await fetchJurnalCloud();
-      } else {
-        localStorage.setItem('agro_unsynced', JSON.stringify(remainingUnsynced));
-        toast.error(`${successItems.length} tersinkron, ${failedItems.length} gagal. Akan dicoba lagi nanti.`);
-      }
-      
-      // 👇 HAPUS DATA LOKAL YANG SUDAH TERSINKRON (Mencegah tampilan dobel di UI)
-      const updatedKasList = kasList.filter(kas => 
-        !successItems.some(success => success._id === kas._id)
-      );
-      const updatedJadwalList = jadwalList.filter(jadwal => 
-        !successItems.some(success => success._id === jadwal._id)
-      );
-      
-      setKasList(updatedKasList);
-      setJadwalList(updatedJadwalList);
-      localStorage.setItem('agro_kas', JSON.stringify(updatedKasList));
-      localStorage.setItem('agro_jadwal', JSON.stringify(updatedJadwalList));
-      
-    } else if (failedItems.length > 0) {
-      toast.error('Gagal menyinkronkan data. Coba lagi nanti.');
-    }
-    
-    isSyncingRef.current = false;
-    setIsSyncing(false);
-  };
+  }, [fetchJurnalCloud, isLoading, isOnline, syncDataLokalKeCloud, unsyncedData.length]);
 
   // 👇 SIMPAN KE LOKAL + ANTREAN DENGAN ID SUPER UNIK
-  const simpanKelokalDanAntrean = (newItem, tipe) => {
-    const uniqueId = `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    const itemWithUniqueId = { ...newItem, _id: uniqueId };
+  const simpanKelokalDanAntrean = async (newItem, tipe) => {
+    const idempotencyKey = newItem.idempotency_key || crypto.randomUUID();
+    const itemWithUniqueId = {
+      ...newItem,
+      _id: `temp_${idempotencyKey}`,
+      idempotency_key: idempotencyKey
+    };
     
+    await putSyncQueueEntry({
+      idempotency_key: idempotencyKey,
+      queue_type: 'jurnal',
+      payload: itemWithUniqueId,
+      created_at: new Date().toISOString()
+    });
     const updatedUnsynced = [...unsyncedData, itemWithUniqueId];
     setUnsyncedData(updatedUnsynced);
-    localStorage.setItem('agro_unsynced', JSON.stringify(updatedUnsynced));
 
     if (tipe === 'kas') {
       const updatedKas = [itemWithUniqueId, ...kasList];
       setKasList(updatedKas);
-      localStorage.setItem('agro_kas', JSON.stringify(updatedKas));
+      await setOfflineCache('agro_kas', updatedKas);
     } else {
       const updatedJadwal = [...jadwalList, itemWithUniqueId].sort((a, b) => new Date(a.tanggal) - new Date(b.tanggal));
       setJadwalList(updatedJadwal);
-      localStorage.setItem('agro_jadwal', JSON.stringify(updatedJadwal));
+      await setOfflineCache('agro_jadwal', updatedJadwal);
     }
   };
 
@@ -212,6 +242,7 @@ export default function JurnalTani() {
     
     setIsSaving(true); // Kunci tombol agar tidak dobel klik
     const payload = {
+      idempotency_key: crypto.randomUUID(),
       tipe: 'kas',
       jenis_kas: formKas.jenis_kas,
       tanggal: formKas.tanggal,
@@ -219,23 +250,24 @@ export default function JurnalTani() {
       nominal: parseInt(formKas.nominal)
     };
 
-    if (isOnline) {
-      try {
-        await axios.post(`${import.meta.env.VITE_API_URL}/jurnal`, payload, {
-          headers: { Authorization: `Bearer ${getToken()}` }
-        });
-        toast.success(formKas.jenis_kas === 'pemasukan' ? 'Pemasukan tersimpan!' : 'Pengeluaran tersimpan!');
-        fetchJurnalCloud();
-      } catch {
-        toast.error('Gagal mem-backup ke cloud. Menyimpan di Lokal.');
-        simpanKelokalDanAntrean(payload, 'kas');
+    try {
+      if (isOnline) {
+        try {
+          await axios.post(`${apiUrl}/jurnal`, payload, { withCredentials: true });
+          toast.success(formKas.jenis_kas === 'pemasukan' ? 'Pemasukan tersimpan!' : 'Pengeluaran tersimpan!');
+          fetchJurnalCloud();
+        } catch {
+          toast.error('Gagal mem-backup ke cloud. Menyimpan di Lokal.');
+          await simpanKelokalDanAntrean(payload, 'kas');
+        }
+      } else {
+        await simpanKelokalDanAntrean(payload, 'kas');
+        toast.success('Tersimpan di HP (Mode Offline)');
       }
-    } else {
-      simpanKelokalDanAntrean(payload, 'kas');
-      toast.success('Tersimpan di HP (Mode Offline)');
+    } finally {
+      setFormKas({ tanggal: '', deskripsi: '', nominal: '', jenis_kas: 'pengeluaran' });
+      setIsSaving(false);
     }
-    setFormKas({ tanggal: '', deskripsi: '', nominal: '', jenis_kas: 'pengeluaran' });
-    setIsSaving(false); // Buka kunci tombol
   };
 
   // --- FUNGSI JADWAL TANI ---
@@ -245,28 +277,30 @@ export default function JurnalTani() {
 
     setIsSaving(true); // Kunci tombol agar tidak dobel klik
     const payload = {
+      idempotency_key: crypto.randomUUID(),
       tipe: 'jadwal',
       tanggal: formJadwal.tanggal,
       deskripsi: formJadwal.kegiatan,
       status_selesai: false
     };
 
-    if (isOnline) {
-      try {
-        await axios.post(`${import.meta.env.VITE_API_URL}/jurnal`, payload, {
-          headers: { Authorization: `Bearer ${getToken()}` }
-        });
-        toast.success('Jadwal tersimpan di Cloud!');
-        fetchJurnalCloud();
-      } catch {
-        simpanKelokalDanAntrean(payload, 'jadwal');
+    try {
+      if (isOnline) {
+        try {
+          await axios.post(`${apiUrl}/jurnal`, payload, { withCredentials: true });
+          toast.success('Jadwal tersimpan di Cloud!');
+          fetchJurnalCloud();
+        } catch {
+          await simpanKelokalDanAntrean(payload, 'jadwal');
+        }
+      } else {
+        await simpanKelokalDanAntrean(payload, 'jadwal');
+        toast.success('Jadwal tersimpan di HP (Offline)');
       }
-    } else {
-      simpanKelokalDanAntrean(payload, 'jadwal');
-      toast.success('Jadwal tersimpan di HP (Offline)');
+    } finally {
+      setFormJadwal({ tanggal: '', kegiatan: '' });
+      setIsSaving(false);
     }
-    setFormJadwal({ tanggal: '', kegiatan: '' });
-    setIsSaving(false); // Buka kunci tombol
   };
 
   const hapusJurnal = async (id, tipe) => {
@@ -275,33 +309,32 @@ export default function JurnalTani() {
     if (id.startsWith('temp_')) {
       const filteredUnsynced = unsyncedData.filter(item => item._id !== id);
       setUnsyncedData(filteredUnsynced);
-      localStorage.setItem('agro_unsynced', JSON.stringify(filteredUnsynced));
+      const queued = unsyncedData.find(item => item._id === id);
+      if (queued?.idempotency_key) await deleteSyncQueueEntry(queued.idempotency_key);
       
       if(tipe === 'kas') {
         const filtered = kasList.filter(item => item._id !== id);
         setKasList(filtered);
-        localStorage.setItem('agro_kas', JSON.stringify(filtered));
+        await setOfflineCache('agro_kas', filtered);
       } else {
         const filtered = jadwalList.filter(item => item._id !== id);
         setJadwalList(filtered);
-        localStorage.setItem('agro_jadwal', JSON.stringify(filtered));
+        await setOfflineCache('agro_jadwal', filtered);
       }
       toast.success('Data offline dihapus');
     } 
     else if (isOnline) { 
       try {
-        await axios.delete(`${import.meta.env.VITE_API_URL}/jurnal/${id}`, {
-          headers: { Authorization: `Bearer ${getToken()}` }
-        });
+        await axios.delete(`${apiUrl}/jurnal/${id}`, { withCredentials: true });
         
         if(tipe === 'kas') {
           const filtered = kasList.filter(item => item._id !== id);
           setKasList(filtered);
-          localStorage.setItem('agro_kas', JSON.stringify(filtered));
+          await setOfflineCache('agro_kas', filtered);
         } else {
           const filtered = jadwalList.filter(item => item._id !== id);
           setJadwalList(filtered);
-          localStorage.setItem('agro_jadwal', JSON.stringify(filtered));
+          await setOfflineCache('agro_jadwal', filtered);
         }
         toast.success('Data dihapus dari cloud');
       } catch {
@@ -322,12 +355,10 @@ export default function JurnalTani() {
 
     const updatedList = jadwalList.map(item => item._id === id ? { ...item, status_selesai: !statusSaatIni } : item);
     setJadwalList(updatedList);
-    localStorage.setItem('agro_jadwal', JSON.stringify(updatedList));
+    await setOfflineCache('agro_jadwal', updatedList);
     
     try {
-      await axios.put(`${import.meta.env.VITE_API_URL}/jurnal/${id}`, { status_selesai: !statusSaatIni }, {
-        headers: { Authorization: `Bearer ${getToken()}` }
-      });
+      await axios.put(`${apiUrl}/jurnal/${id}`, { status_selesai: !statusSaatIni }, { withCredentials: true });
     } catch {
       console.error("Gagal update status di cloud");
     }

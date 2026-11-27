@@ -9,6 +9,7 @@ AgroCelebes adalah platform *Direct-Trade B2B* dan ekosistem digital pertanian y
 - **Katalog B2B Real-Time:** Etalase komoditas dengan fitur pencarian dan filter cerdas.
 - **AI Penyuluh Widget:** Antarmuka Chatbot *floating* yang mendukung unggahan gambar (Multimodal) untuk mendeteksi penyakit tanaman.
 - **Jurnal Tani (PWA-Ready):** Pencatatan manajemen keuangan dan jadwal kebun yang mendukung sinkronisasi data (*offline-first design*).
+- **Antrean Offline:** Jurnal dan geotag tertunda disimpan di IndexedDB (`agrocelebes_offline_v1`) dengan UUID v4 `idempotency_key`, lalu disinkronkan secara aman saat koneksi kembali.
 - **Google OAuth Login:** Autentikasi 1-klik yang sangat mudah untuk pengguna awam.
 
 ## 🛠️ Teknologi yang Digunakan

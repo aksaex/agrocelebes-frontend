@@ -5,6 +5,7 @@ export default function KalkulatorTani() {
   const [komoditas, setKomoditas] = useState('jagung');
   const [luasLahan, setLuasLahan] = useState('');
   const [bulanTanam, setBulanTanam] = useState('januari'); 
+  const [hargaSpot, setHargaSpot] = useState('6487');
   
   const [hasil, setHasil] = useState(null);
   const [isCalculating, setIsCalculating] = useState(false);
@@ -27,7 +28,7 @@ export default function KalkulatorTani() {
       npk_per_ha: 250,
       harga_npk: 15000,
       hasil_panen_ha: 6000,
-      harga_jual_estimasi: 6500
+      harga_jual_estimasi: 6487
     },
     kacang_tanah: {
       nama: 'Kacang Tanah',
@@ -109,14 +110,21 @@ export default function KalkulatorTani() {
       const totalModal = biayaBibit + biayaNPK;
       
       const estimasiPanen = data.hasil_panen_ha * lahan;
-      const estimasiPendapatan = estimasiPanen * data.harga_jual_estimasi;
-      
-      const estimasiLabaRugi = estimasiPendapatan - totalModal;
+      const hargaSpotPanen = Number(hargaSpot) > 0 ? Number(hargaSpot) : data.harga_jual_estimasi;
+      const hargaFinal = komoditas === 'padi'
+        ? Math.max(6487, 6487 + 0.5 * (hargaSpotPanen - 6487))
+        : hargaSpotPanen;
+      const estimasiPendapatan = estimasiPanen * hargaFinal;
+      const biayaProduksiRiil = 11000000 * lahan;
+      const platformFee = Math.round(estimasiPendapatan * 0.015);
+      const kopdesFee = Math.round(estimasiPendapatan * 0.01);
+      const estimasiLabaRugi = estimasiPendapatan - biayaProduksiRiil - platformFee - kopdesFee;
 
       const aiAnalysis = generateAIRecommendation(komoditas, bulanTanam);
 
       setHasil({
         ...data,
+        komoditas,
         lahan,
         totalBibit,
         biayaBibit,
@@ -126,6 +134,11 @@ export default function KalkulatorTani() {
         estimasiPanen,
         estimasiPendapatan,
         estimasiLabaRugi,
+        hargaSpotPanen,
+        hargaFinal,
+        biayaProduksiRiil,
+        platformFee,
+        kopdesFee,
         aiAnalysis
       });
       
@@ -145,10 +158,14 @@ export default function KalkulatorTani() {
             <h1 className="font-black text-lg">Konsultan AI & Kalkulator Tani</h1>
           </div>
 
-          <div className="w-full xl:w-auto flex-1 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="w-full xl:w-auto flex-1 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
             <select 
               value={komoditas} 
-              onChange={(e) => setKomoditas(e.target.value)}
+              onChange={(e) => {
+                const nextCommodity = e.target.value;
+                setKomoditas(nextCommodity);
+                setHargaSpot(String(masterData[nextCommodity].harga_jual_estimasi));
+              }}
               className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition cursor-pointer appearance-none w-full font-bold text-gray-700"
             >
               <option value="jagung">🌽 Jagung Hibrida</option>
@@ -189,6 +206,20 @@ export default function KalkulatorTani() {
                 required
               />
               <span className="text-gray-400 font-bold ml-2 text-sm">Hektar</span>
+            </div>
+
+            <div className="flex items-center bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition w-full">
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={hargaSpot}
+                onChange={(e) => setHargaSpot(e.target.value)}
+                aria-label="Harga pasar spot per kilogram"
+                className="bg-transparent border-none outline-none w-full text-sm font-bold text-gray-700"
+                required
+              />
+              <span className="text-gray-400 font-bold ml-2 text-sm whitespace-nowrap">Spot Rp/kg</span>
             </div>
           </div>
 
@@ -301,7 +332,7 @@ export default function KalkulatorTani() {
                     <span className="text-base sm:text-xl font-bold text-gray-400 mb-1 sm:mb-1.5">Kg</span>
                   </div>
                   <p className="text-[11px] sm:text-sm font-bold text-blue-600 bg-blue-50 inline-block px-3 py-1.5 rounded-lg w-fit break-words">
-                    Asumsi Harga: Rp {hasil.harga_jual_estimasi.toLocaleString('id-ID')} / Kg
+                    Harga final {hasil.komoditas === 'padi' ? 'collar' : 'spot'}: Rp {hasil.hargaFinal.toLocaleString('id-ID')} / Kg
                   </p>
                 </div>
               </div>
@@ -313,15 +344,20 @@ export default function KalkulatorTani() {
                 </div>
                 
                 <div className="flex-1 flex flex-col justify-end">
-                  <p className="text-[10px] sm:text-xs text-green-100 uppercase tracking-widest font-bold mb-2">Estimasi Laba Kotor</p>
+                  <p className="text-[10px] sm:text-xs text-green-100 uppercase tracking-widest font-bold mb-2">Proyeksi Net Income</p>
                   <span className="text-3xl sm:text-4xl lg:text-5xl font-black text-white block leading-tight tracking-tight break-words">
                     Rp {hasil.estimasiLabaRugi.toLocaleString('id-ID')}
                   </span>
-                  
+                  <div className="mt-4 space-y-1 text-xs text-green-100">
+                    <p>Pendapatan bruto: Rp {hasil.estimasiPendapatan.toLocaleString('id-ID')}</p>
+                    <p>Biaya produksi (Rp 11.000.000/ha): Rp {hasil.biayaProduksiRiil.toLocaleString('id-ID')}</p>
+                    <p>Fee platform 1,5%: Rp {hasil.platformFee.toLocaleString('id-ID')}</p>
+                    <p>Fee Kopdes 1,0%: Rp {hasil.kopdesFee.toLocaleString('id-ID')}</p>
+                  </div>
                   <div className="mt-6 pt-4 border-t border-white/20 flex items-start gap-2">
                     <AlertCircle size={16} className="text-green-200 mt-0.5 flex-shrink-0" />
                     <p className="text-[10px] sm:text-xs text-green-100 font-medium leading-relaxed">
-                      Laba kotor dihitung dari (Total Volume x Harga Jual) dikurangi Total Modal Material. Belum termasuk upah tenaga kerja dan lahan.
+                      Pada padi, harga final menggunakan collar HPP Rp 6.487/kg. Biaya produksi riil sudah mencakup material, tenaga kerja, dan biaya lahan.
                     </p>
                   </div>
                 </div>

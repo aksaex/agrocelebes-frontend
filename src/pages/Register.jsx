@@ -142,7 +142,7 @@ export default function Register() {
         <div className="w-full md:w-7/12 bg-gray-50/50 p-6 sm:p-8 rounded-3xl border border-gray-100 shadow-inner">
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             
-            {/* 🟢 PERBAIKAN: Role Switcher menggunakan Select Dropdown (5 Role) */}
+            {/* Pilih salah satu dari tiga peran operasional. */}
             <div className="flex flex-col gap-1">
               <label className="text-xs font-bold text-gray-500 uppercase tracking-wider ml-1">Daftar Sebagai Peran</label>
               <div className="flex items-center bg-white border border-gray-200 rounded-xl p-3 focus-within:border-primary transition shadow-sm">
@@ -153,11 +153,9 @@ export default function Register() {
                   onChange={handleRoleChange}
                   className="w-full bg-transparent outline-none text-sm font-medium text-gray-700 cursor-pointer appearance-none"
                 >
-                  <option value="petani">👨‍🌾 Petani Lokal (Lahan Gurem)</option>
-                  <option value="kud">💻 Koperasi Unit Desa (KUD Agregator)</option>
-                  <option value="pabrik">🏢 Pabrik Offtaker (Pembeli Skala B2B)</option>
-                  <option value="kios">🏪 Kios Pupuk Mitra (Saprotan Closed-Loop)</option>
-                  <option value="logistik">🚚 Vendor Logistik / Pengangkut</option>
+                  <option value="petani">Petani</option>
+                  <option value="kud">Koperasi Desa (Kopdes / KUD)</option>
+                  <option value="pabrik">Pabrik Penggilingan</option>
                 </select>
               </div>
             </div>

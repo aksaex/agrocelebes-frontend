@@ -13,8 +13,6 @@ import { GoogleOAuthProvider } from '@react-oauth/google';
 import PetaniDashboard from './pages/petani/PetaniDashboard';
 import KudDashboard from './pages/kud/KudDashboard';
 import PabrikDashboard from './pages/pabrik/PabrikDashboard';
-import KiosDashboard from './pages/kios/KiosDashboard';
-import LogistikDashboard from './pages/logistik/LogistikDashboard';
 import AdminDashboard from './pages/admin/AdminDashboard';
 import UserMenej from './pages/admin/usermenej'; 
 
@@ -29,6 +27,7 @@ import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import NotFound from './pages/NotFound';
 import KalkulatorTani from './pages/KalkulatorTani';
+import { normalizeRole } from './utils/roles';
 
 // =====================================================================
 // 1. AXIOS INTERCEPTOR (Pencegah Login Loop & Penangan Token Expired)
@@ -59,7 +58,7 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
   if (!user) return <Navigate to="/login" replace />;
 
   // Jika punya role tapi tidak sesuai izin rute, tendang ke dashboard bawaannya
-  if (allowedRoles && !allowedRoles.includes(user.role)) {
+  if (allowedRoles && !allowedRoles.includes(normalizeRole(user.role))) {
     toast.error('Akses Ditolak! Anda tidak memiliki izin ke halaman ini.');
     return <Navigate to="/dashboard" replace />; 
   }
@@ -74,14 +73,19 @@ const DashboardRouter = () => {
   const user = JSON.parse(localStorage.getItem('user'));
   if (!user) return <Navigate to="/login" replace />;
 
-  if (user.role === 'petani') return <Navigate to="/petani/dashboard" replace />;
-  if (user.role === 'kud') return <Navigate to="/kud/dashboard" replace />;
-  if (user.role === 'pabrik') return <Navigate to="/pabrik/dashboard" replace />;
-  if (user.role === 'kios') return <Navigate to="/kios/dashboard" replace />;
-  if (user.role === 'logistik') return <Navigate to="/logistik/dashboard" replace />;
-  if (user.role === 'admin') return <Navigate to="/admin/dashboard" replace />;
+  const role = normalizeRole(user.role);
+  if (role === 'petani') return <Navigate to="/petani/dashboard" replace />;
+  if (role === 'kud') return <Navigate to="/kud/dashboard" replace />;
+  if (role === 'pabrik') return <Navigate to="/pabrik/dashboard" replace />;
+  if (role === 'admin') return <Navigate to="/admin/dashboard" replace />;
 
   return <Navigate to="/login" replace />;
+};
+
+const LegacyOperationalRoute = () => {
+  const user = JSON.parse(localStorage.getItem('user'));
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={normalizeRole(user.role) === 'kud' ? '/kud/dashboard' : '/dashboard'} replace />;
 };
 
 // =====================================================================
@@ -139,8 +143,10 @@ function App() {
           <Route path="/petani/dashboard" element={<ProtectedRoute allowedRoles={['petani']}><MainLayout><PetaniDashboard /></MainLayout></ProtectedRoute>} />
           <Route path="/kud/dashboard" element={<ProtectedRoute allowedRoles={['kud']}><MainLayout><KudDashboard /></MainLayout></ProtectedRoute>} />
           <Route path="/pabrik/dashboard" element={<ProtectedRoute allowedRoles={['pabrik']}><MainLayout><PabrikDashboard /></MainLayout></ProtectedRoute>} />
-          <Route path="/kios/dashboard" element={<ProtectedRoute allowedRoles={['kios']}><MainLayout><KiosDashboard /></MainLayout></ProtectedRoute>} />
-          <Route path="/logistik/dashboard" element={<ProtectedRoute allowedRoles={['logistik']}><MainLayout><LogistikDashboard /></MainLayout></ProtectedRoute>} />
+          <Route path="/kios" element={<LegacyOperationalRoute />} />
+          <Route path="/kios/*" element={<LegacyOperationalRoute />} />
+          <Route path="/logistik" element={<LegacyOperationalRoute />} />
+          <Route path="/logistik/*" element={<LegacyOperationalRoute />} />
           <Route path="/admin/dashboard" element={<ProtectedRoute allowedRoles={['admin']}><MainLayout><AdminDashboard /></MainLayout></ProtectedRoute>} />
           <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
 

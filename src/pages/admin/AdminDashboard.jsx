@@ -1,245 +1,342 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
-import { toast } from 'react-hot-toast';
-import { ShieldAlert, TrendingUp, Clock, CheckCircle2, FileText, Satellite } from 'lucide-react';
-import PortofolioPetaniModal from '../../components/PortofolioPetaniModal';
+import toast from 'react-hot-toast';
+import { Activity, AlertTriangle, FileCheck2, Loader2, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 
-export default function KudDashboard() {
-  const [kontrakList, setKontrakList] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [portofolioAktif, setPortofolioAktif] = useState(null);
+const apiUrl = import.meta.env.VITE_API_URL;
+const authConfig = { withCredentials: true };
 
-  useEffect(() => {
-    fetchKontrak();
+export default function AdminDashboard() {
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [verifying, setVerifying] = useState(false);
+  const [auditResult, setAuditResult] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [logs, setLogs] = useState([]);
+  const [logsLoading, setLogsLoading] = useState(true);
+  const [logsError, setLogsError] = useState('');
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditTotalPages, setAuditTotalPages] = useState(1);
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const statsResponse = await axios.get(`${apiUrl}/admin/stats`, authConfig);
+      setStats(statsResponse.data);
+    } catch (error) {
+      const message = error.response?.data?.pesan || 'Gagal memuat ringkasan dashboard admin.';
+      setLoadError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const fetchKontrak = async () => {
-    setIsLoading(true);
+  const loadAuditLogs = useCallback(async (page = 1) => {
+    setLogsLoading(true);
+    setLogsError('');
     try {
-      const res = await axios.get(`${import.meta.env.VITE_API_URL}/escrow`, {
-        withCredentials: true
+      const response = await axios.get(`${apiUrl}/audit/logs`, {
+        ...authConfig,
+        params: { page, limit: 20 }
       });
-      setKontrakList(res.data);
+      setLogs(Array.isArray(response.data.logs) ? response.data.logs : []);
+      setAuditPage(response.data.pagination?.page || page);
+      setAuditTotalPages(Math.max(1, response.data.pagination?.totalPages || 1));
     } catch (error) {
-      console.error("Gagal mengambil data kontrak", error);
-      toast.error("Gagal memuat data kontrak.");
+      const message = error.response?.data?.pesan || 'Gagal memuat aktivitas audit.';
+      setLogsError(message);
+      toast.error(message);
     } finally {
-      setIsLoading(false);
+      setLogsLoading(false);
     }
-  };
+  }, []);
 
-  const handleVerifikasi = async (escrowId, petaniData) => {
-    if (!petaniData?._id) return toast.error("Petani tidak valid.");
+  useEffect(() => {
+    loadDashboard();
+    loadAuditLogs();
+  }, [loadDashboard, loadAuditLogs]);
 
-    const toastId = toast.loading('Memulai pemindaian satelit ESA Sentinel-2...');
+  const verifyAuditChain = async () => {
+    setVerifying(true);
+    setAuditResult(null);
     try {
-      // 1. Panggil GEE (Satelit)
-      const satRes = await axios.post(
-        `${import.meta.env.VITE_API_URL}/satellite/analisis/${petaniData._id}`, 
-        {}, 
-        { withCredentials: true }
-      );
-
-      const ndviRiil = satRes.data.ndvi;
-      const jenisSatelit = satRes.data.satelit;
-      const urlGambarBaru = satRes.data.gambar_sawah; 
-
-      toast.success(`Scan ${jenisSatelit} Sukses! NDVI: ${ndviRiil}`, { id: toastId, duration: 4000 });
-
-      // 2. Update status kontrak di backend
-      const verifyRes = await axios.put(
-        `${import.meta.env.VITE_API_URL}/escrow/${escrowId}/verify-land`, 
-        {}, 
-        { withCredentials: true }
-      );
-
-      // 3. Manual State Update Frontend (agar gambar langsung muncul)
-      setKontrakList((prev) => prev.map((item) => {
-        if (item._id !== escrowId) return item;
-
-        const profilLama = item.petani_id?.profil_lahan || {};
-
-        return {
-          ...item,
-          status: verifyRes.data?.status || 'verifikasi_lahan',
-          petani_id: {
-            ...item.petani_id,
-            profil_lahan: {
-              ...profilLama,
-              ndvi_score: ndviRiil,
-              gambar_sawah: urlGambarBaru
-            }
-          }
-        };
-      }));
-
+      const response = await axios.get(`${apiUrl}/audit/verify`, authConfig);
+      setAuditResult(response.data);
+      if (response.data.valid) {
+        toast.success('Rantai audit valid.');
+      } else {
+        toast.error(`Rantai audit bermasalah pada index ${response.data.broken_at}.`);
+      }
     } catch (error) {
-      const errMsg = error.response?.data?.pesan || "Terjadi kesalahan saat memindai lahan.";
-      toast.error(errMsg, { id: toastId, duration: 5000 });
+      const message = error.response?.data?.pesan || 'Gagal memverifikasi audit chain.';
+      setAuditResult({ error: message });
+      toast.error(message);
+    } finally {
+      setVerifying(false);
     }
-  };
-
-  const handleBukaPortofolio = (petaniData) => {
-    const petaniId = typeof petaniData === 'object' ? petaniData?._id : petaniData;
-
-    if (!petaniId || petaniId === 'undefined') {
-      toast.error('Gagal: ID Petani tidak valid atau belum terhubung.');
-      return;
-    }
-
-    setPortofolioAktif({
-      id: petaniId,
-      nama: typeof petaniData === 'object' ? petaniData?.nama : ''
-    });
   };
 
   return (
-    <div className="flex flex-col font-sans animate-fade-in pb-10 min-h-screen w-full bg-gray-50/50 p-4 sm:p-6 lg:p-8">
-      
-      {/* HEADER */}
-      <div className="mb-6 flex justify-between items-end">
-        <div>
-          <h2 className="text-xl font-bold text-gray-800">Manajemen Kontrak Pabrik</h2>
-          <p className="text-sm text-gray-500">Otorisasi pencairan dana Escrow BPD berdasarkan data satelit.</p>
-        </div>
-        <span className="text-xs font-bold bg-emerald-100 text-emerald-700 px-3 py-1.5 rounded-lg">
-          {kontrakList.length} Kontrak Aktif
-        </span>
-      </div>
+    <div className="min-h-full bg-slate-50 p-4 font-sans sm:p-6 lg:p-8">
+      <div className="mx-auto flex max-w-7xl flex-col gap-6">
+        <header className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div>
+            <p className="text-xs font-black uppercase tracking-[0.2em] text-indigo-600">Pusat Pengawasan</p>
+            <h1 className="mt-1 text-2xl font-black text-gray-900 sm:text-3xl">Dashboard Admin</h1>
+            <p className="mt-2 text-sm text-gray-500">Ringkasan pengguna, kontrak maju, tonase, dan integritas audit.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              loadDashboard();
+              loadAuditLogs(auditPage);
+            }}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+            Muat Ulang
+          </button>
+        </header>
 
-      <div className="grid gap-6">
-        {isLoading ? (
-          <p className="text-center text-emerald-600 py-10 font-bold animate-pulse">Menarik data blockchain/escrow...</p>
-        ) : kontrakList.length === 0 ? (
-          <div className="bg-white p-10 rounded-2xl border border-gray-100 text-center shadow-sm">
-            <FileText size={48} className="mx-auto text-gray-300 mb-4" />
-            <p className="text-gray-500 font-bold">Belum ada pengajuan kontrak dari petani.</p>
+        {loadError && (
+          <div role="alert" className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex flex-col items-center justify-center rounded-3xl border border-gray-100 bg-white py-20 text-gray-400">
+            <Loader2 size={40} className="mb-4 animate-spin text-indigo-600" />
+            <p className="text-sm font-bold">Memuat statistik sistem...</p>
           </div>
         ) : (
-          kontrakList.map((item) => (
-            <div key={item._id} className="bg-white p-5 md:p-6 rounded-2xl border border-gray-100 shadow-sm flex flex-col gap-4 hover:shadow-md transition">
-
-              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 w-full">
-                
-                {/* INFO KIRI */}
-                <div className="w-full md:w-auto flex-1">
-                  <span className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-md mb-3 inline-block border ${
-                    item.status === 'pending' ? 'bg-yellow-50 text-yellow-700 border-yellow-200' :
-                    item.status === 'selesai' ? 'bg-gray-50 text-gray-600 border-gray-200' :
-                    'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  }`}>
-                    Status: {item.status.replace('_', ' ')}
-                  </span>
-                  <h3 className="font-black text-lg md:text-xl text-gray-800 mb-1">{item.komoditas} - {item.tonase} Ton</h3>
-                  <p className="text-sm text-gray-500 mb-2">Petani Pendaftar: <span className="font-semibold text-gray-700">{item.petani_id?.nama || 'Anonim'}</span></p>
-
-                  <div className="mb-3 flex items-center gap-3 bg-gray-50 p-3 rounded-xl border border-gray-100 w-full max-w-sm">
-                    <div className={`relative w-12 h-12 flex items-center justify-center rounded-full border-2 flex-shrink-0 ${
-                      (item.petani_id?.profil_lahan?.luas_lahan_ha || 0.3) > 0.5 ? 'bg-green-100 border-green-500 text-green-700' : 'bg-blue-100 border-blue-500 text-blue-700'
-                    }`}>
-                      <span className="font-black text-sm">
-                        {Math.round(Math.max(35, (item.petani_id?.profil_lahan?.luas_lahan_ha || 0.3) * 60 + 30))}
-                      </span>
-                    </div>
-                    <div>
-                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Space-Verified Credit</p>
-                      <p className="text-xs font-semibold text-gray-700">
-                        {(item.petani_id?.profil_lahan?.luas_lahan_ha || 0.3) > 0.5 ? 'Layak Pendanaan Mandiri' : 'Layak (Penjaminan Kolektif KUD)'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* 🌟 KALKULATOR FINANSIAL & ASURANSI JASINDO */}
-                  <div className="mt-3 p-4 bg-gray-50 border border-gray-200 rounded-xl w-full max-w-sm">
-                    <h4 className="text-[10px] font-bold text-gray-500 mb-2 uppercase tracking-wider border-b border-gray-200 pb-2">Kalkulasi Finansial (Estimasi)</h4>
-                    
-                    <div className="flex justify-between text-xs sm:text-sm mb-1.5 text-gray-600">
-                      <span>Pendapatan Kotor (Gross):</span>
-                      <span className="font-semibold">Rp {item.nilai_kontrak?.toLocaleString('id-ID')}</span>
-                    </div>
-                    <div className="flex justify-between text-xs sm:text-sm mb-1.5 text-red-600">
-                      <span>Biaya Saprotan (Estimasi 30%):</span>
-                      <span className="font-semibold">- Rp {((item.nilai_kontrak || 0) * 0.3).toLocaleString('id-ID')}</span>
-                    </div>
-                    <div className="flex justify-between text-xs sm:text-sm mb-1.5 border-t border-gray-200 pt-1.5 text-gray-600">
-                      <span>Gross Margin:</span>
-                      <span className="font-semibold">Rp {((item.nilai_kontrak || 0) * 0.7).toLocaleString('id-ID')}</span>
-                    </div>
-                    <div className="flex justify-between text-xs sm:text-sm mb-1.5 text-orange-600">
-                      <span>Platform Fee (1.5%):</span>
-                      <span className="font-semibold">- Rp {((item.nilai_kontrak || 0) * 0.7 * 0.015).toLocaleString('id-ID')}</span>
-                    </div>
-                    
-                    <div className="flex justify-between text-sm sm:text-base border-t border-emerald-200 pt-2 mt-2 font-black text-emerald-700">
-                      <span>Penerimaan Bersih Petani:</span>
-                      <span>Rp {((item.nilai_kontrak || 0) * 0.7 * 0.985).toLocaleString('id-ID')}</span>
-                    </div>
-
-                    {/* CHECKBOX JASINDO */}
-                    <div className="mt-4 pt-3 border-t border-gray-200">
-                      <label className="flex items-start gap-2 cursor-pointer">
-                        <input type="checkbox" defaultChecked className="mt-0.5 w-4 h-4 text-emerald-600 rounded border-gray-300 focus:ring-emerald-500" />
-                        <span className="text-[11px] text-gray-600 font-medium leading-tight">
-                          <strong className="text-emerald-700 block mb-0.5">Proteksi AUTP Jasindo Aktif.</strong> 
-                          Risiko gagal panen & inakurasi satelit (11%) ditanggung penuh oleh asuransi.
-                        </span>
-                      </label>
-                    </div>
-                  </div>
-
-                </div>
-
-                {/* TOMBOL KANAN */}
-                <div className="flex-shrink-0 w-full md:w-auto mt-4 md:mt-0 flex flex-col gap-2">
-                  {item.status === 'pending' ? (
-                    <button onClick={() => handleVerifikasi(item._id, item.petani_id)} className="w-full md:w-auto bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-3 rounded-xl font-bold text-sm transition flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20">
-                      <Satellite size={18} /> Verifikasi Satelit
-                    </button>
-                  ) : item.status === 'verifikasi_lahan' ? (
-                    <div className="w-full md:w-auto flex items-center justify-center gap-2 text-yellow-600 font-bold text-sm bg-yellow-50 px-5 py-3 rounded-xl border border-yellow-200">
-                      <Clock size={18} /> Menunggu DP Pabrik
-                    </div>
-                  ) : (
-                    <div className="w-full md:w-auto flex items-center justify-center gap-2 text-emerald-600 font-bold text-sm bg-emerald-50 px-5 py-3 rounded-xl border border-emerald-100">
-                      <CheckCircle2 size={18} /> Dana Tervalidasi
-                    </div>
-                  )}
-
-                  {/* 🌟 TOMBOL PORTOFOLIO RISIKO */}
-                  <button onClick={() => handleBukaPortofolio(item.petani_id)} className="w-full md:w-auto border border-emerald-200 text-emerald-700 hover:bg-emerald-50 px-5 py-3 rounded-xl font-bold text-sm transition flex items-center justify-center gap-2">
-                    <TrendingUp size={18} /> Lihat Portofolio Risiko
-                  </button>
-                </div>
-
-              </div>
-
-              {/* GAMBAR SATELIT (Hanya muncul jika sudah diverifikasi) */}
-              {item.petani_id?.profil_lahan?.gambar_sawah && (
-                <div className="mt-4 pt-4 border-t border-gray-100">
-                  <p className="text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Citra Satelit Sentinel-2 Terkini</p>
-                  <img 
-                    src={item.petani_id.profil_lahan.gambar_sawah} 
-                    alt="Sawah Petani" 
-                    className="w-full h-48 object-cover rounded-xl border border-gray-200"
-                  />
-                  <p className="text-[10px] text-gray-400 mt-1">Koordinat: {item.petani_id.koordinat_lokasi?.lat}, {item.petani_id.koordinat_lokasi?.lng}</p>
-                </div>
-              )}
-
-            </div>
-          ))
+          <section aria-label="Statistik sistem" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <MetricCard
+              icon={<Users size={22} />}
+              label="Total Pengguna"
+              value={Number(stats?.totalUsers || 0).toLocaleString('id-ID')}
+              hint="Seluruh workspace"
+              tone="blue"
+            />
+            <MetricCard
+              icon={<Users size={22} />}
+              label="Total Petani"
+              value={Number(stats?.totalPetani || 0).toLocaleString('id-ID')}
+              hint="Akun petani terdaftar"
+              tone="blue"
+            />
+            <MetricCard
+              icon={<Users size={22} />}
+              label="Kopdes Aktif"
+              value={Number(stats?.totalKud || 0).toLocaleString('id-ID')}
+              hint="Mencakup role legacy yang dinormalisasi"
+              tone="indigo"
+            />
+            <MetricCard
+              icon={<Users size={22} />}
+              label="Pabrik Mitra"
+              value={Number(stats?.totalPabrik || 0).toLocaleString('id-ID')}
+              hint="Akun pabrik terdaftar"
+              tone="emerald"
+            />
+            <MetricCard
+              icon={<FileCheck2 size={22} />}
+              label="Total Kontrak Maju"
+              value={Number(stats?.totalKontrak || 0).toLocaleString('id-ID')}
+              hint="Seluruh status dan workspace"
+              tone="indigo"
+            />
+            <MetricCard
+              icon={<Activity size={22} />}
+              label="Total Tonase Kontrak"
+              value={`${Number(stats?.totalTonase || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 })} ton`}
+              hint="Akumulasi kuota kontrak maju"
+              tone="emerald"
+            />
+            <MetricCard
+              icon={<Activity size={22} />}
+              label="Klaster Aktif"
+              value={Number(stats?.totalKlasterAktif || 0).toLocaleString('id-ID')}
+              hint="Workspace dengan petani terdaftar"
+              tone="indigo"
+            />
+            <MetricCard
+              icon={<Activity size={22} />}
+              label="Rata-rata LYRI"
+              value={stats?.rataRataLyri == null ? '—' : Number(stats.rataRataLyri).toLocaleString('id-ID', { maximumFractionDigits: 1 })}
+              hint="Skor kesiapan lahan petani"
+              tone="blue"
+            />
+            <MetricCard
+              icon={<Activity size={22} />}
+              label="Rata-rata MAE Timbangan"
+              value={stats?.rataRataMaeTimbangan == null ? '—' : `${Number(stats.rataRataMaeTimbangan).toLocaleString('id-ID', { maximumFractionDigits: 1 })} kg`}
+              hint="Selisih prediksi LYRI dan hasil aktual"
+              tone="emerald"
+            />
+          </section>
         )}
-      </div>
 
-      {/* RENDER MODAL PORTOFOLIO */}
-      {portofolioAktif && (
-        <PortofolioPetaniModal 
-          isOpen={!!portofolioAktif} 
-          petaniId={portofolioAktif.id} 
-          onClose={() => setPortofolioAktif(null)} 
-        />
-      )}
-      
+        <section className="rounded-3xl border border-gray-100 bg-white p-6 shadow-sm">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="rounded-xl bg-indigo-50 p-3 text-indigo-700">
+                <ShieldCheck size={22} />
+              </div>
+              <div>
+                <h2 className="font-black text-gray-900">Integritas Audit Chain</h2>
+                <p className="mt-1 text-sm text-gray-500">Periksa kesinambungan hash seluruh catatan audit.</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={verifyAuditChain}
+              disabled={verifying}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {verifying ? <Loader2 size={17} className="animate-spin" /> : <ShieldCheck size={17} />}
+              {verifying ? 'Memverifikasi...' : 'Verifikasi Integritas Rantai Hash'}
+            </button>
+          </div>
+
+          {auditResult && (
+            <div
+              role="status"
+              className={`mt-5 flex items-start gap-3 rounded-2xl border p-4 ${
+                auditResult.valid
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-amber-200 bg-amber-50 text-amber-900'
+              }`}
+            >
+              {auditResult.valid
+                ? <ShieldCheck size={20} className="mt-0.5 shrink-0" />
+                : <AlertTriangle size={20} className="mt-0.5 shrink-0" />}
+              <div>
+                <p className="font-black">
+                  {auditResult.error
+                    ? 'Verifikasi gagal'
+                    : auditResult.valid
+                      ? 'Rantai Audit Utuh (Valid)'
+                      : `Rantai Audit Tidak Valid (index ${auditResult.broken_at ?? 'tidak diketahui'})`}
+                </p>
+                {auditResult.error ? (
+                  <p className="mt-1 text-sm">{auditResult.error}</p>
+                ) : (
+                  <p className="mt-1 text-sm">
+                    {auditResult.total_checked ?? 0} catatan diperiksa.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-3xl border border-gray-100 bg-white p-6 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.2em] text-indigo-600">Lintas Workspace</p>
+              <h2 className="mt-1 flex items-center gap-2 text-xl font-black text-gray-900">
+                <Activity size={21} /> Live Activity Monitor
+              </h2>
+              <p className="mt-1 text-sm text-gray-500">Aktivitas pengguna, workspace Kopdes, dan bukti hash SHA-256.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadAuditLogs(auditPage)}
+              disabled={logsLoading}
+              className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-4 py-2 text-sm font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            >
+              <RefreshCw size={15} className={logsLoading ? 'animate-spin' : ''} />
+              Muat Aktivitas
+            </button>
+          </div>
+
+          {logsError && (
+            <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              {logsError}
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[900px] text-left text-sm">
+              <thead className="border-b border-gray-200 text-[10px] uppercase tracking-widest text-gray-500">
+                <tr>
+                  <th className="px-3 py-3">Aktor</th>
+                  <th className="px-3 py-3">Peran</th>
+                  <th className="px-3 py-3">Aksi</th>
+                  <th className="px-3 py-3">Workspace Kopdes</th>
+                  <th className="px-3 py-3">Waktu</th>
+                  <th className="px-3 py-3">Hash SHA-256</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {logsLoading ? (
+                  <tr><td colSpan="6" className="px-3 py-10 text-center font-semibold text-gray-500">Memuat aktivitas audit...</td></tr>
+                ) : logs.length === 0 ? (
+                  <tr><td colSpan="6" className="px-3 py-10 text-center font-semibold text-gray-500">Belum ada aktivitas audit.</td></tr>
+                ) : logs.map((log) => (
+                  <tr key={log._id || log.chain_index} className="align-top">
+                    <td className="px-3 py-3 font-semibold text-gray-800">{log.actor_id?.nama || 'Sistem'}</td>
+                    <td className="px-3 py-3 text-gray-600">{log.actor_id?.role || '—'}</td>
+                    <td className="px-3 py-3 font-bold text-indigo-700">{log.event_type}</td>
+                    <td className="px-3 py-3 text-gray-600">{log.workspace_id || '—'}</td>
+                    <td className="px-3 py-3 whitespace-nowrap text-gray-600">
+                      {log.timestamp ? new Date(log.timestamp).toLocaleString('id-ID') : '—'}
+                    </td>
+                    <td className="px-3 py-3 font-mono text-xs text-gray-600" title={log.signature_sha256}>
+                      {log.signature_sha256 ? `${log.signature_sha256.slice(0, 18)}…` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-4">
+            <span className="text-xs font-semibold text-gray-500">Halaman {auditPage} dari {auditTotalPages}</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => loadAuditLogs(auditPage - 1)}
+                disabled={logsLoading || auditPage <= 1}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-xs font-bold text-gray-700 disabled:opacity-40"
+              >
+                Sebelumnya
+              </button>
+              <button
+                type="button"
+                onClick={() => loadAuditLogs(auditPage + 1)}
+                disabled={logsLoading || auditPage >= auditTotalPages}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-xs font-bold text-gray-700 disabled:opacity-40"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
+  );
+}
+
+function MetricCard({ icon, label, value, hint, tone }) {
+  const toneStyles = {
+    blue: 'bg-blue-50 text-blue-700',
+    indigo: 'bg-indigo-50 text-indigo-700',
+    emerald: 'bg-emerald-50 text-emerald-700'
+  };
+
+  return (
+    <article className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
+      <div className="flex items-center gap-3">
+        <div className={`rounded-xl p-3 ${toneStyles[tone]}`}>{icon}</div>
+        <p className="text-xs font-black uppercase tracking-widest text-gray-500">{label}</p>
+      </div>
+      <p className="mt-5 text-3xl font-black text-gray-900">{value}</p>
+      <p className="mt-1 text-xs text-gray-500">{hint}</p>
+    </article>
   );
 }

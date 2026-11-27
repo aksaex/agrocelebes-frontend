@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { Fragment, useState, useRef, useEffect } from 'react';
 import axios from 'axios';
 // PERBAIKAN: Menambahkan ikon Camera dari lucide-react
 import { Send, ImagePlus, Camera, Bot, X, Loader2, AlertCircle } from 'lucide-react';
@@ -18,6 +18,16 @@ export default function AiPenyuluh() {
   ]);
   
   const chatEndRef = useRef(null);
+  const renderMessage = (text) => String(text ?? '').split('\n').map((line, lineIndex) => (
+    <Fragment key={`line-${lineIndex}`}>
+      {lineIndex > 0 && <br />}
+      {line.split(/(\*\*.*?\*\*)/g).map((part, partIndex) => (
+        part.startsWith('**') && part.endsWith('**')
+          ? <strong key={`part-${partIndex}`}>{part.slice(2, -2)}</strong>
+          : <Fragment key={`part-${partIndex}`}>{part}</Fragment>
+      ))}
+    </Fragment>
+  ));
 
   useEffect(() => {
     const fetchHistory = async () => {
@@ -121,7 +131,7 @@ export default function AiPenyuluh() {
                 {chat.image && (
                   <img src={chat.image} alt="Upload User" className="w-48 h-auto rounded-xl mb-3 border border-black/10 shadow-sm" />
                 )}
-                <div dangerouslySetInnerHTML={{ __html: chat.text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br/>') }} />
+                <div>{renderMessage(chat.text)}</div>
               </div>
 
             </div>

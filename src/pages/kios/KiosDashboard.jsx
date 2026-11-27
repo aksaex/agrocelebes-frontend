@@ -1,261 +1,230 @@
-import React, { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import axios from 'axios';
 import toast from 'react-hot-toast';
-// Pastikan komponen ini tersedia di folder Anda untuk tab 'distribusi'
-import RoleContractDashboard from '../../components/RoleContractDashboard'; 
-import { Store, Package, FileText, ShieldCheck, Sprout, AlertCircle, TrendingUp, Building2, CheckCircle2, ArrowRightLeft, CreditCard } from 'lucide-react';
+import { AlertCircle, Loader2, PackageCheck, RefreshCw, ShieldCheck, Store } from 'lucide-react';
+import { uploadImage } from '../../utils/uploadImage';
 
-// Mock Data Stok Gudang Kios
-const mockStok = [
-  { id: 1, nama: 'Pupuk Urea (Subsidi)', stok: 2500, satuan: 'Kg', status: 'Aman', warna: 'text-emerald-600', bg: 'bg-emerald-50' },
-  { id: 2, nama: 'NPK Phonska', stok: 450, satuan: 'Kg', status: 'Kritis', warna: 'text-rose-600', bg: 'bg-rose-50' },
-  { id: 3, nama: 'Pupuk SP-36', stok: 1200, satuan: 'Kg', status: 'Aman', warna: 'text-emerald-600', bg: 'bg-emerald-50' },
-  { id: 4, nama: 'Pestisida Cair Nabati', stok: 120, satuan: 'Liter', status: 'Menipis', warna: 'text-amber-600', bg: 'bg-amber-50' }
-];
+const apiUrl = import.meta.env.VITE_API_URL;
 
-// Mock Data Invoice Guarantee (Uang dari Pabrik yang tertahan di Escrow)
-const initialInvoices = [
-  { 
-    id: 'INV-ESC-001', 
-    petani: 'Kelompok Tani Harapan (Pak Rustan)', 
-    pabrik: 'PT Agro Pangan Sulsel', 
-    nominal: 15500000, 
-    status: 'Tersedia', // Artinya pupuk sudah diserahkan, dana siap dicairkan kios
-    tanggal: '18 Agt 2026'
-  },
-  { 
-    id: 'INV-ESC-002', 
-    petani: 'KUD Sumber Makmur', 
-    pabrik: 'PT Beras Nusantara', 
-    nominal: 8200000, 
-    status: 'Terkunci', // Artinya DP sudah masuk Escrow, tapi kios belum kasih pupuk
-    tanggal: '19 Agt 2026'
-  },
-  { 
-    id: 'INV-ESC-003', 
-    petani: 'Kelompok Tani Sejahtera', 
-    pabrik: 'PT Agro Pangan Sulsel', 
-    nominal: 21000000, 
-    status: 'Dicairkan', 
-    tanggal: '15 Agt 2026'
-  }
-];
+const getAuthConfig = () => {
+  const token = localStorage.getItem('token') || localStorage.getItem('token_agrocelebes');
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  return {
+    withCredentials: true,
+    headers
+  };
+};
+
+const allocationLabel = {
+  saprotan_pupuk: 'Pupuk',
+  saprotan_benih: 'Benih'
+};
 
 export default function KiosDashboard() {
-  const [activeTab, setActiveTab] = useState('distribusi');
-  const [invoices, setInvoices] = useState(initialInvoices);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [allocations, setAllocations] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState(null);
+  const [proofFile, setProofFile] = useState(null);
+  const [deliveryNote, setDeliveryNote] = useState('');
+  const [busyId, setBusyId] = useState(null);
 
-  // Fungsi Simulasi Pencairan BI-FAST
-  const handleCairkanDana = (id) => {
-    setIsProcessing(true);
-    const toastId = toast.loading('Mengontak API BPD Sulselbar (BI-FAST)...');
-    
-    setTimeout(() => {
-      setInvoices(prev => prev.map(inv => 
-        inv.id === id ? { ...inv, status: 'Dicairkan' } : inv
-      ));
-      toast.success('Dana berhasil masuk ke rekening Kios Anda!', { id: toastId });
-      setIsProcessing(false);
-    }, 2000);
+  const loadPending = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await axios.get(`${apiUrl}/kios/pending`, getAuthConfig());
+      setAllocations(Array.isArray(response.data) ? response.data : []);
+    } catch (error) {
+      toast.error(error.response?.data?.pesan || 'Gagal memuat alokasi input pending.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPending();
+  }, [loadPending]);
+
+  const openDeliveryForm = (allocationId) => {
+    setSelectedId(allocationId);
+    setProofFile(null);
+    setDeliveryNote('');
   };
 
-  const totalCair = invoices.filter(i => i.status === 'Dicairkan').reduce((acc, curr) => acc + curr.nominal, 0);
-  const totalTersedia = invoices.filter(i => i.status === 'Tersedia').reduce((acc, curr) => acc + curr.nominal, 0);
+  const handleDeliver = async (event, allocationId) => {
+    event.preventDefault();
+    setBusyId(allocationId);
+    try {
+      if (!proofFile) {
+        toast.error('Pilih foto bukti serah terlebih dahulu.');
+        return;
+      }
+      const proofUrl = await uploadImage(proofFile);
+      await axios.post(`${apiUrl}/kios/deliver`, {
+        allocation_id: allocationId,
+        delivery_proof_url: proofUrl,
+        delivery_note: deliveryNote
+      }, getAuthConfig());
+      toast.success('Serah input berhasil dicatat.');
+      setSelectedId(null);
+      setProofFile(null);
+      setDeliveryNote('');
+      await loadPending();
+    } catch (error) {
+      toast.error(error.response?.data?.pesan || 'Gagal mencatat serah input.');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
-    <div className="flex flex-col font-sans animate-fade-in pb-10 min-h-screen w-full bg-orange-50/30">
-      
-      {/* HEADER STICKY */}
-      <div className="bg-white border-b border-amber-200/60 sticky top-0 z-20 shadow-sm w-full">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
-          <div className="flex items-center justify-between flex-wrap gap-4 mb-5">
-            <div className="flex items-center gap-4 text-amber-900">
-              <div className="p-3 bg-amber-100 text-amber-700 rounded-2xl border border-amber-200">
-                <Store size={28} />
-              </div>
-              <div>
-                 <h1 className="font-black text-xl md:text-2xl leading-tight">
-                   Dashboard Kios Tani
-                 </h1>
-                 <p className="text-xs text-gray-500 font-bold uppercase tracking-widest mt-1 flex items-center gap-1">
-                   <ShieldCheck size={14} className="text-emerald-500"/> Kios Mitra Resmi KUD
-                 </p>
-              </div>
+    <div className="flex min-h-screen w-full flex-col animate-fade-in bg-orange-50/30 pb-10 font-sans">
+      <header className="sticky top-0 z-20 w-full border-b border-amber-200/60 bg-white shadow-sm">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-4 text-amber-900">
+            <div className="rounded-2xl border border-amber-200 bg-amber-100 p-3 text-amber-700">
+              <Store size={28} />
             </div>
-            
-            {/* Metrik Mini Header */}
-            <div className="hidden sm:flex gap-6 text-right bg-amber-50 border border-amber-100 px-4 py-2 rounded-xl">
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-widest text-amber-600">Total Pupuk Disalurkan</p>
-                <p className="text-lg font-black text-gray-800">14.5 <span className="text-xs text-gray-500 font-medium">Ton</span></p>
-              </div>
+            <div>
+              <h1 className="text-xl font-black leading-tight md:text-2xl">Dashboard Kios Tani</h1>
+              <p className="mt-1 flex items-center gap-1 text-xs font-bold uppercase tracking-widest text-gray-500">
+                <ShieldCheck size={14} className="text-emerald-500" /> Kios Mitra Resmi KUD
+              </p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={loadPending}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+          >
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+            {loading ? 'Memuat...' : 'Muat Ulang'}
+          </button>
+        </div>
+      </header>
 
-          {/* TAB NAVIGASI */}
-          <div className="flex bg-gray-100/80 p-1.5 rounded-xl w-full sm:max-w-2xl overflow-x-auto scrollbar-hide">
-            <button 
-              onClick={() => setActiveTab('distribusi')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${activeTab === 'distribusi' ? 'bg-white text-amber-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-            >
-              <Sprout size={16} /> Serahkan Pupuk
-            </button>
-            <button 
-              onClick={() => setActiveTab('invoice')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${activeTab === 'invoice' ? 'bg-white text-amber-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-            >
-              <FileText size={16} /> Jaminan Invoice
-            </button>
-            <button 
-              onClick={() => setActiveTab('stok')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${activeTab === 'stok' ? 'bg-white text-amber-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-            >
-              <Package size={16} /> Stok Gudang
-            </button>
+      <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8">
+        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
+          <div className="mt-0.5 shrink-0 rounded-full bg-amber-500 p-1.5 text-white">
+            <AlertCircle size={14} />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-amber-900">Alokasi saprotan siap diserahkan</h2>
+            <p className="mt-1 text-xs text-amber-700">
+              Serahkan pupuk atau benih kepada petani, lalu unggah foto bukti serah dan keterangannya.
+            </p>
           </div>
         </div>
-      </div>
 
-      {/* KONTEN UTAMA */}
-      <div className="p-4 sm:p-6 lg:p-8 w-full max-w-7xl mx-auto flex-1">
-        
-        {/* TAB 1: DISTRIBUSI PUPUK */}
-        {activeTab === 'distribusi' && (
-          <div className="animate-fade-in">
-            <div className="mb-6 bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 shadow-sm">
-               <div className="bg-amber-500 text-white p-1.5 rounded-full mt-0.5 shrink-0">
-                 <AlertCircle size={14} />
-               </div>
-               <div>
-                 <h4 className="text-sm font-bold text-amber-900">Aksi Dibutuhkan: Penyaluran Pupuk</h4>
-                 <p className="text-xs text-amber-700 mt-1">
-                   Daftar di bawah ini adalah kontrak yang DP-nya sudah dibayar oleh Pabrik. Segera distribusikan pupuk ke petani agar jaminan invoice dana Anda aktif.
-                 </p>
-               </div>
-            </div>
-            <RoleContractDashboard role="kios" />
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20 text-gray-400">
+            <Loader2 size={40} className="mb-4 animate-spin text-emerald-600" />
+            <p className="text-sm font-bold text-gray-500">Memuat alokasi input...</p>
           </div>
-        )}
-
-        {/* TAB 2: INVOICE GUARANTEE (Solusi Kritis Closed-Loop Saprotan) */}
-        {activeTab === 'invoice' && (
-          <div className="animate-fade-in flex flex-col gap-6">
-             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-gradient-to-br from-emerald-600 to-emerald-800 p-6 rounded-3xl text-white shadow-lg relative overflow-hidden">
-                   <CreditCard className="absolute -right-4 -bottom-4 opacity-20" size={100} />
-                   <p className="text-xs font-bold uppercase tracking-widest text-emerald-200 mb-1">Saldo Dapat Dicairkan</p>
-                   <h2 className="text-3xl font-black mb-4">Rp {totalTersedia.toLocaleString('id-ID')}</h2>
-                   <p className="text-xs text-emerald-100/80">Dana ini berasal dari DP Pabrik di Escrow BPD yang pupuknya sudah Anda serahkan ke petani.</p>
-                </div>
-                <div className="bg-white border border-gray-200 p-6 rounded-3xl shadow-sm flex flex-col justify-center">
-                   <p className="text-xs font-bold uppercase tracking-widest text-gray-400 mb-1">Total Sukses Dicairkan (Bulan Ini)</p>
-                   <h2 className="text-3xl font-black text-gray-800">Rp {totalCair.toLocaleString('id-ID')}</h2>
-                </div>
-             </div>
-
-             <div className="bg-white border border-gray-200 rounded-3xl shadow-sm overflow-hidden">
-                <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
-                   <h3 className="font-bold text-gray-800">Daftar Tagihan Escrow (Smart Contract)</h3>
-                </div>
-                <div className="divide-y divide-gray-100">
-                   {invoices.map((inv) => (
-                      <div key={inv.id} className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-gray-50 transition">
-                         <div className="flex items-start gap-4">
-                            <div className={`p-3 rounded-2xl shrink-0 ${inv.status === 'Tersedia' ? 'bg-emerald-100 text-emerald-600' : inv.status === 'Terkunci' ? 'bg-amber-100 text-amber-600' : 'bg-blue-100 text-blue-600'}`}>
-                               <FileText size={24} />
-                            </div>
-                            <div>
-                               <p className="font-black text-gray-800 text-lg">Rp {inv.nominal.toLocaleString('id-ID')}</p>
-                               <p className="text-sm font-bold text-gray-600 mt-1">{inv.id}</p>
-                               <div className="flex items-center gap-2 text-xs text-gray-500 mt-1">
-                                  <Building2 size={12}/> {inv.pabrik} <ArrowRightLeft size={12} className="mx-1"/> <Sprout size={12}/> {inv.petani}
-                               </div>
-                            </div>
-                         </div>
-                         <div className="flex flex-row md:flex-col items-center md:items-end justify-between gap-2 border-t md:border-t-0 border-gray-100 pt-3 md:pt-0">
-                            <span className={`text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded-lg border ${
-                               inv.status === 'Tersedia' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' : 
-                               inv.status === 'Terkunci' ? 'bg-amber-50 text-amber-600 border-amber-200' : 
-                               'bg-blue-50 text-blue-600 border-blue-200'
-                            }`}>
-                               Status: {inv.status}
-                            </span>
-                            {inv.status === 'Tersedia' && (
-                               <button 
-                                 onClick={() => handleCairkanDana(inv.id)}
-                                 disabled={isProcessing}
-                                 className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl transition shadow-md disabled:bg-gray-400"
-                               >
-                                 Cairkan ke Rekening
-                               </button>
-                            )}
-                            {inv.status === 'Terkunci' && (
-                               <p className="text-[10px] text-amber-600 font-medium">Serahkan pupuk untuk mencairkan</p>
-                            )}
-                            {inv.status === 'Dicairkan' && (
-                               <p className="text-[10px] text-blue-600 font-bold flex items-center gap-1"><CheckCircle2 size={12}/> Selesai</p>
-                            )}
-                         </div>
-                      </div>
-                   ))}
-                </div>
-             </div>
+        ) : allocations.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-gray-300 bg-white px-4 py-16 text-center">
+            <PackageCheck size={44} className="mx-auto mb-4 text-gray-300" />
+            <p className="font-bold text-gray-700">Tidak ada alokasi saprotan yang menunggu penyerahan.</p>
           </div>
-        )}
+        ) : (
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            {allocations.map((allocation) => {
+              const isSelected = selectedId === allocation._id;
+              const isBusy = busyId === allocation._id;
+              const contract = allocation.contract_id;
+              const farmer = allocation.petani_id;
 
-        {/* TAB 3: STOK GUDANG */}
-        {activeTab === 'stok' && (
-          <div className="animate-fade-in">
-            <div className="flex items-center justify-between mb-6">
-               <h2 className="text-lg font-black text-gray-800">Manajemen Stok Kios</h2>
-               <button className="text-sm font-bold text-amber-600 bg-amber-50 hover:bg-amber-100 px-4 py-2 rounded-lg transition-colors border border-amber-200">
-                 Order Stok Baru
-               </button>
-            </div>
-            
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              {mockStok.map((item) => (
-                <div key={item.id} className="bg-white rounded-3xl border border-gray-100 shadow-sm p-5 hover:border-amber-300 transition-colors flex flex-col">
-                  <div className="flex justify-between items-start mb-4">
-                    <div className={`p-3 rounded-2xl ${item.bg} ${item.warna}`}>
-                      <Package size={24} />
-                    </div>
-                    <span className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md border ${item.bg} ${item.warna} border-current/20`}>
-                      {item.status}
-                    </span>
-                  </div>
-                  
-                  <h3 className="font-bold text-gray-800 text-sm mb-1">{item.nama}</h3>
-                  <div className="mt-auto flex items-end justify-between pt-4 border-t border-gray-50">
+              return (
+                <article key={allocation._id} className="flex flex-col gap-5 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+                  <div className="flex items-start justify-between gap-4">
                     <div>
-                      <p className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-0.5">Tersedia</p>
-                      <p className="text-2xl font-black text-gray-900 leading-none">
-                        {item.stok.toLocaleString('id-ID')} <span className="text-sm text-gray-500 font-bold">{item.satuan}</span>
+                      <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">
+                        {allocationLabel[allocation.jenis] || allocation.jenis}
+                      </p>
+                      <h3 className="mt-1 text-lg font-black text-gray-900">
+                        {contract?.nomor_kontrak || 'Kontrak maju'}
+                      </h3>
+                      <p className="mt-1 text-sm font-medium text-gray-500">
+                        Petani: {farmer?.nama || 'Petani'}
                       </p>
                     </div>
+                    <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-amber-700">
+                      Menunggu serah
+                    </span>
                   </div>
-                </div>
-              ))}
-            </div>
 
-            {/* Banner Edukasi */}
-            <div className="mt-6 bg-gradient-to-r from-gray-800 to-gray-900 rounded-3xl p-6 sm:p-8 text-white flex flex-col sm:flex-row items-center justify-between gap-6 shadow-lg">
-              <div>
-                <h3 className="text-lg font-black flex items-center gap-2 mb-2">
-                  <TrendingUp size={20} className="text-amber-400"/> Analisis Permintaan AI
-                </h3>
-                <p className="text-sm text-gray-300 max-w-xl leading-relaxed">
-                  Berdasarkan tren jadwal tanam KUD saat ini, permintaan <strong>NPK Phonska</strong> diprediksi akan melonjak dalam 2 minggu ke depan. Disarankan untuk menambah stok minimal 1.500 Kg untuk menghindari kekurangan pasokan.
-                </p>
-              </div>
-              <button className="w-full sm:w-auto shrink-0 bg-amber-500 hover:bg-amber-600 text-gray-900 font-black px-6 py-3 rounded-xl transition-transform hover:-translate-y-0.5 shadow-md">
-                Lihat Laporan Prediksi
-              </button>
-            </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <InfoBox label="Alokasi" value={`Rp ${Number(allocation.jumlah_rp).toLocaleString('id-ID')}`} />
+                    <InfoBox
+                      label="Kuantitas fisik"
+                      value={`${allocation.kuantitas_fisik ?? '-'} ${allocation.satuan}`}
+                    />
+                  </div>
+
+                  {!isSelected ? (
+                    <button
+                      type="button"
+                      onClick={() => openDeliveryForm(allocation._id)}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-emerald-700"
+                    >
+                      <PackageCheck size={17} /> Serahkan Pupuk
+                    </button>
+                  ) : (
+                    <form onSubmit={(event) => handleDeliver(event, allocation._id)} className="flex flex-col gap-3 border-t border-gray-100 pt-4">
+                      <label className="text-xs font-bold text-gray-700">
+                        Foto bukti serah (kamera atau galeri)
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          required
+                          onChange={(event) => setProofFile(event.target.files?.[0] || null)}
+                          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-emerald-500"
+                        />
+                      </label>
+                      <label className="text-xs font-bold text-gray-700">
+                        Catatan
+                        <textarea
+                          value={deliveryNote}
+                          onChange={(event) => setDeliveryNote(event.target.value)}
+                          rows={2}
+                          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-emerald-500"
+                        />
+                      </label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(null)}
+                          disabled={isBusy}
+                          className="flex-1 rounded-xl border border-gray-300 px-4 py-2.5 text-sm font-bold text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          {isBusy ? 'Menyimpan...' : 'Konfirmasi Serah'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </article>
+              );
+            })}
           </div>
         )}
+      </main>
+    </div>
+  );
+}
 
-      </div>
+function InfoBox({ label, value }) {
+  return (
+    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
+      <p className="text-[9px] font-black uppercase tracking-widest text-gray-500">{label}</p>
+      <p className="mt-1 truncate text-sm font-bold text-gray-800">{value}</p>
     </div>
   );
 }

@@ -43,7 +43,7 @@ export default function Home() {
     {
       name: "Aryaguna Nugraha Passulleri",
       role: "Tech & AI Engineer",
-      school: "Satelit Spasial Sentinel-2 & Formulasi AgroScore",
+      school: "Satelit Spasial Sentinel-2 & Formula LYRI V5",
       image: "arya.png",
       linkedin: "https://www.linkedin.com/in/aryaguna-nugraha-616879311/"
     }
@@ -115,7 +115,7 @@ export default function Home() {
       <section id="home" className="relative h-screen flex items-center justify-center pt-16 md:pt-20">
         <div className="absolute inset-0 z-0 overflow-hidden">    
           <img 
-            src="/sawah.png" 
+            src="/sawah.webp"
             alt="Background sawah padi" 
             className="w-full h-full object-cover"
           />

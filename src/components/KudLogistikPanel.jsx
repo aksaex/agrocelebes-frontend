@@ -1,194 +1,192 @@
-import React, { useState } from 'react';
-import { Truck, MapPin, Calendar, Gavel, CheckCircle2, ChevronRight, Package, ArrowRight, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import axios from 'axios';
 import toast from 'react-hot-toast';
+import { ArrowRight, Loader2, MapPin, Plus, RefreshCw, Truck } from 'lucide-react';
 
-// Mock Data Lelang Aktif
-const mockAuctions = [
-  {
-    id: 'TRX-9921',
-    komoditas: 'Jagung Pipil Kuning',
-    tonase: 15,
-    rute: { asal: 'KUD Mekar, Sulsel', tujuan: 'Pabrik Pakan Tbk, Makassar' },
-    tanggal: '20 Juli 2026',
-    status: 'bidding',
-    bids: [
-      { id: 'b1', vendor: 'Lintas Trans Mandiri', harga: 2100000, armada: 'Truk Fuso (8 Ton)', rating: 4.8 },
-      { id: 'b2', vendor: 'Sinar Logistik', harga: 1950000, armada: 'Truk Tronton (15 Ton)', rating: 4.5 },
-      { id: 'b3', vendor: 'Agro Express', harga: 2050000, armada: 'Truk Fuso (8 Ton)', rating: 4.9 },
-    ]
-  },
-  {
-    id: 'TRX-9922',
-    komoditas: 'Gabah Kering Panen',
-    tonase: 8,
-    rute: { asal: 'KUD Subur, Sulsel', tujuan: 'Gudang Bulog, Parepare' },
-    tanggal: '22 Juli 2026',
-    status: 'bidding',
-    bids: [
-      { id: 'b4', vendor: 'Cepat Angkut', harga: 1200000, armada: 'Truk Colt Diesel', rating: 4.2 },
-    ]
-  }
-];
+const apiUrl = import.meta.env.VITE_API_URL;
+const initialForm = {
+  contract_id: '',
+  nomor_surat_jalan: '',
+  nama_supir: '',
+  plat_kendaraan: '',
+  koridor_rute: '',
+  tarif_flat_per_ton: '',
+  estimasi_tonase: ''
+};
 
-export default function KudLogistikPanel() {
-  const [auctions, setAuctions] = useState(mockAuctions);
-  const [selectedAuction, setSelectedAuction] = useState(null);
+function authConfig() {
+  const token = localStorage.getItem('token') || localStorage.getItem('token_agrocelebes');
+  return {
+    withCredentials: true,
+    ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {})
+  };
+}
 
-  const handleAcceptBid = (auctionId, bidId, vendorName) => {
-    toast.success(`Tawaran dari ${vendorName} berhasil disetujui!`);
-    
-    // Update status lelang menjadi selesai
-    setAuctions(prev => prev.map(auc => 
-      auc.id === auctionId ? { ...auc, status: 'assigned', selectedBid: bidId } : auc
-    ));
-    setSelectedAuction(null);
+const statusLabel = {
+  scheduled: 'Terjadwal',
+  in_transit: 'Dalam perjalanan',
+  delivered: 'Tiba di tujuan'
+};
+
+export default function KudLogistikPanel({ role = 'kud' }) {
+  const [trips, setTrips] = useState([]);
+  const [contracts, setContracts] = useState([]);
+  const [form, setForm] = useState(initialForm);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState(null);
+  const [creating, setCreating] = useState(false);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [tripResponse, contractResponse] = await Promise.all([
+        axios.get(`${apiUrl}/logistics`, authConfig()),
+        role === 'kud' ? axios.get(`${apiUrl}/contracts`, authConfig()) : Promise.resolve({ data: [] })
+      ]);
+      setTrips(Array.isArray(tripResponse.data) ? tripResponse.data : []);
+      setContracts(Array.isArray(contractResponse.data) ? contractResponse.data : []);
+    } catch (error) {
+      toast.error(error.response?.data?.pesan || 'Gagal memuat perjalanan logistik.');
+    } finally {
+      setLoading(false);
+    }
+  }, [role]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const createTrip = async (event) => {
+    event.preventDefault();
+    setCreating(true);
+    try {
+      await axios.post(`${apiUrl}/logistics`, {
+        ...form,
+        tarif_flat_per_ton: Number(form.tarif_flat_per_ton),
+        estimasi_tonase: Number(form.estimasi_tonase)
+      }, authConfig());
+      toast.success('Surat jalan digital berhasil dibuat.');
+      setForm(initialForm);
+      await loadData();
+    } catch (error) {
+      toast.error(error.response?.data?.pesan || 'Gagal membuat surat jalan.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const updateStatus = async (trip, status) => {
+    setBusyId(trip._id);
+    try {
+      await axios.put(`${apiUrl}/logistics/${trip._id}/status`, { status }, authConfig());
+      toast.success(status === 'delivered' ? 'Kedatangan muatan berhasil dicatat.' : 'Perjalanan berhasil diberangkatkan.');
+      await loadData();
+    } catch (error) {
+      toast.error(error.response?.data?.pesan || 'Gagal memperbarui status perjalanan.');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (
-    <div className="flex flex-col gap-6 w-full animate-fade-in">
-      
-      {/* HEADER SECTION */}
-      <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <section className="flex w-full flex-col gap-5">
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gray-100 bg-white p-6 shadow-sm">
         <div>
-          <div className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-blue-700 bg-blue-50 px-3 py-1.5 rounded-full border border-blue-100 mb-2">
-            <Truck size={14} /> Bursa Angkutan
+          <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-blue-700">
+            <Truck size={14} /> Surat Jalan Digital
           </div>
-          <h2 className="text-xl sm:text-2xl font-black text-gray-900">Lelang Logistik Panen</h2>
-          <p className="text-sm text-gray-500 mt-1">Dapatkan penawaran harga truk terbaik dari mitra logistik terverifikasi.</p>
+          <h2 className="text-xl font-black text-gray-900 sm:text-2xl">Logistik Panen Terkoordinasi</h2>
+          <p className="mt-1 text-sm text-gray-500">Penjadwalan dan pelacakan pengiriman langsung antara Kopdes dan pabrik.</p>
         </div>
-        <button 
-          onClick={() => toast('Fitur form lelang akan segera hadir', { icon: '🏗️' })}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 hover:shadow-lg transition-all"
-        >
-          <Gavel size={16} /> Buat Lelang Baru
+        <button type="button" onClick={loadData} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Muat ulang
         </button>
-      </div>
+      </header>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-6">
-        
-        {/* KOLOM KIRI: DAFTAR LELANG AKTIF */}
-        <div className="flex flex-col gap-4">
-          <h3 className="text-sm font-bold text-gray-800 flex items-center gap-2 ml-1">
-            <div className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></div>
-            Lelang Berjalan ({auctions.filter(a => a.status === 'bidding').length})
-          </h3>
-          
-          {auctions.map((auction) => (
-            <div 
-              key={auction.id} 
-              onClick={() => auction.status === 'bidding' && setSelectedAuction(auction)}
-              className={`rounded-2xl border transition-all p-5 cursor-pointer 
-                ${auction.status === 'assigned' 
-                  ? 'bg-gray-50 border-gray-200 opacity-70' 
-                  : selectedAuction?.id === auction.id
-                    ? 'bg-blue-50/50 border-blue-300 shadow-md'
-                    : 'bg-white border-gray-100 hover:border-blue-200 hover:shadow-sm'
-                }`}
-            >
-              <div className="flex items-start justify-between mb-4">
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-blue-600 bg-blue-50 px-2 py-1 rounded-md">
-                      {auction.id}
-                    </span>
-                    {auction.status === 'assigned' && (
-                       <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600 bg-emerald-50 px-2 py-1 rounded-md flex items-center gap-1">
-                         <CheckCircle2 size={12}/> Selesai
-                       </span>
-                    )}
+      {role === 'kud' && (
+        <form onSubmit={createTrip} className="grid grid-cols-1 gap-3 rounded-2xl border border-blue-100 bg-white p-5 shadow-sm md:grid-cols-2 lg:grid-cols-3">
+          <label className="text-xs font-bold text-gray-700 lg:col-span-3">
+            Kontrak yang dikirim
+            <select required value={form.contract_id} onChange={event => setForm(current => ({ ...current, contract_id: event.target.value }))} className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-normal">
+              <option value="">Pilih kontrak</option>
+              {contracts.filter(contract => !['draft', 'cancelled'].includes(contract.status)).map(contract => (
+                <option key={contract._id} value={contract._id}>{contract.nomor_kontrak} · {contract.komoditas} ({contract.status})</option>
+              ))}
+            </select>
+          </label>
+          <TextField label="Nomor surat jalan" required value={form.nomor_surat_jalan} onChange={value => setForm(current => ({ ...current, nomor_surat_jalan: value }))} />
+          <TextField label="Nama supir" required value={form.nama_supir} onChange={value => setForm(current => ({ ...current, nama_supir: value }))} />
+          <TextField label="Plat kendaraan" required value={form.plat_kendaraan} onChange={value => setForm(current => ({ ...current, plat_kendaraan: value }))} />
+          <TextField label="Koridor/rute" required value={form.koridor_rute} onChange={value => setForm(current => ({ ...current, koridor_rute: value }))} />
+          <NumberField label="Tarif flat (Rp/ton)" value={form.tarif_flat_per_ton} onChange={value => setForm(current => ({ ...current, tarif_flat_per_ton: value }))} />
+          <NumberField label="Estimasi tonase" value={form.estimasi_tonase} onChange={value => setForm(current => ({ ...current, estimasi_tonase: value }))} />
+          <button type="submit" disabled={creating || contracts.length === 0} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50 md:col-span-2 lg:col-span-3">
+            {creating ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+            Buat surat jalan
+          </button>
+        </form>
+      )}
+
+      {loading ? (
+        <div className="flex justify-center py-12 text-blue-600"><Loader2 size={28} className="animate-spin" /></div>
+      ) : trips.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-10 text-center text-sm font-semibold text-gray-500">
+          Belum ada perjalanan logistik tercatat.
+        </div>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {trips.map(trip => {
+            const contract = trip.contract_id && typeof trip.contract_id === 'object' ? trip.contract_id : {};
+            const nextStatus = trip.status === 'scheduled' ? 'in_transit' : trip.status === 'in_transit' ? 'delivered' : null;
+            return (
+              <article key={trip._id} className="flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-blue-600">{trip.nomor_surat_jalan}</p>
+                    <h3 className="mt-1 text-lg font-black text-gray-900">{contract.nomor_kontrak || 'Kontrak panen'}</h3>
+                    <p className="text-sm text-gray-500">{contract.komoditas || ''} · {trip.estimasi_tonase} ton</p>
                   </div>
-                  <h4 className="text-lg font-black text-gray-900">{auction.komoditas}</h4>
-                  <p className="text-xs font-bold text-gray-500 flex items-center gap-1 mt-1">
-                    <Package size={14} /> {auction.tonase} Ton Muatan
-                  </p>
+                  <span className="rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800">{statusLabel[trip.status] || trip.status}</span>
                 </div>
-                
-                {auction.status === 'bidding' && (
-                  <div className="text-right">
-                    <p className="text-2xl font-black text-blue-600">{auction.bids.length}</p>
-                    <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Penawaran</p>
-                  </div>
+                <div className="flex items-center gap-3 rounded-xl bg-gray-50 p-3 text-sm">
+                  <MapPin size={16} className="shrink-0 text-blue-600" />
+                  <span className="font-semibold text-gray-700">{trip.koridor_rute}</span>
+                  <ArrowRight size={14} className="ml-auto shrink-0 text-gray-400" />
+                </div>
+                <div className="grid grid-cols-2 gap-3 text-xs text-gray-600">
+                  <p><strong>Supir:</strong> {trip.nama_supir}</p>
+                  <p><strong>Kendaraan:</strong> {trip.plat_kendaraan}</p>
+                  <p><strong>Tarif:</strong> Rp {Number(trip.tarif_flat_per_ton).toLocaleString('id-ID')}/ton</p>
+                  {trip.waktu_tiba && <p><strong>Tiba:</strong> {new Date(trip.waktu_tiba).toLocaleString('id-ID')}</p>}
+                </div>
+                {nextStatus && (
+                  <button type="button" onClick={() => updateStatus(trip, nextStatus)} disabled={busyId === trip._id} className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-50">
+                    {busyId === trip._id ? 'Menyimpan...' : nextStatus === 'delivered' ? 'Catat Muatan Tiba' : 'Tandai Berangkat'}
+                  </button>
                 )}
-              </div>
-
-              <div className="flex items-center gap-3 bg-gray-50 rounded-xl p-3 border border-gray-100">
-                <div className="flex-1">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-gray-400 mb-0.5 flex items-center gap-1"><MapPin size={10}/> Titik Muat</p>
-                  <p className="text-xs font-bold text-gray-800 truncate">{auction.rute.asal}</p>
-                </div>
-                <ArrowRight size={14} className="text-gray-300 shrink-0" />
-                <div className="flex-1">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-gray-400 mb-0.5 flex items-center gap-1"><MapPin size={10}/> Tujuan</p>
-                  <p className="text-xs font-bold text-gray-800 truncate">{auction.rute.tujuan}</p>
-                </div>
-              </div>
-            </div>
-          ))}
+              </article>
+            );
+          })}
         </div>
+      )}
+    </section>
+  );
+}
 
-        {/* KOLOM KANAN: DETAIL PENAWARAN (BIDS) */}
-        <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-1 flex flex-col h-fit sticky top-24">
-          {selectedAuction ? (
-            <div className="p-5 animate-fade-in">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-4 mb-4">
-                <div>
-                  <h3 className="font-bold text-gray-800 text-lg">Tinjau Penawaran</h3>
-                  <p className="text-xs font-medium text-gray-500">{selectedAuction.id} • {selectedAuction.komoditas}</p>
-                </div>
-                <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
-                  <Gavel size={20} />
-                </div>
-              </div>
+function TextField({ label, value, onChange, required }) {
+  return (
+    <label className="text-xs font-bold text-gray-700">
+      {label}
+      <input required={required} value={value} onChange={event => onChange(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+    </label>
+  );
+}
 
-              <div className="flex flex-col gap-3 max-h-[500px] overflow-y-auto pr-1">
-                {/* Mengurutkan bids dari harga termurah */}
-                {selectedAuction.bids.sort((a, b) => a.harga - b.harga).map((bid, index) => (
-                  <div key={bid.id} className="border border-gray-100 rounded-2xl p-4 hover:border-blue-200 transition-colors bg-white">
-                    <div className="flex justify-between items-start mb-3">
-                      <div>
-                        <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
-                          {bid.vendor} 
-                          {index === 0 && <span className="bg-emerald-100 text-emerald-700 text-[9px] px-2 py-0.5 rounded-full uppercase tracking-widest font-black">Termurah</span>}
-                        </h4>
-                        <p className="text-xs text-gray-500 mt-0.5 flex items-center gap-1">
-                          <ShieldCheck size={12} className="text-blue-500"/> Rating: {bid.rating}/5.0
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="font-black text-lg text-gray-800">Rp {bid.harga.toLocaleString('id-ID')}</p>
-                        <p className="text-[9px] font-black uppercase tracking-widest text-gray-400">Total Tarif</p>
-                      </div>
-                    </div>
-                    
-                    <div className="flex items-center justify-between mt-4 pt-3 border-t border-gray-50">
-                      <span className="text-xs font-bold text-gray-600 bg-gray-100 px-2.5 py-1 rounded-lg">
-                        {bid.armada}
-                      </span>
-                      <button 
-                        onClick={() => handleAcceptBid(selectedAuction.id, bid.id, bid.vendor)}
-                        className="text-xs font-bold bg-blue-600 text-white px-4 py-1.5 rounded-lg hover:bg-blue-700 transition-colors flex items-center gap-1"
-                      >
-                        Pilih Vendor <ChevronRight size={14} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="p-10 flex flex-col items-center justify-center text-center h-full min-h-[300px]">
-              <div className="bg-gray-50 p-4 rounded-full mb-4 text-gray-300">
-                <Truck size={48} />
-              </div>
-              <h3 className="font-bold text-gray-800 text-lg mb-2">Pilih Lelang Aktif</h3>
-              <p className="text-sm text-gray-500 max-w-[250px]">
-                Klik salah satu tiket lelang di sebelah kiri untuk melihat daftar vendor logistik yang mengajukan penawaran harga.
-              </p>
-            </div>
-          )}
-        </div>
-
-      </div>
-    </div>
+function NumberField({ label, value, onChange }) {
+  return (
+    <label className="text-xs font-bold text-gray-700">
+      {label}
+      <input required type="number" min="0" step="0.01" value={value} onChange={event => onChange(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm font-normal" />
+    </label>
   );
 }

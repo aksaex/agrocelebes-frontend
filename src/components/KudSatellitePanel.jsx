@@ -46,7 +46,7 @@ export default function KudSatellitePanel() {
           luas: `${petani.profil_lahan?.luas_lahan_ha || 0} Ha`,
           kordinat: [petani.koordinat_lokasi.lat, petani.koordinat_lokasi.lng],
           ndvi: petani.profil_lahan?.ndvi_score || 'Belum Discan',
-          skor: petani.profil_lahan?.agro_score_final || 92,
+          skor: petani.lyri_terakhir?.skor_akhir ?? null,
           statusLahan: petani.profil_lahan?.status_lahan || 'belum diverifikasi',
           gambarSawah: petani.profil_lahan?.gambar_sawah || null,
         }));
@@ -91,9 +91,10 @@ export default function KudSatellitePanel() {
       
       const ndviRiil = satRes.data.ndvi;
       const jenisSatelit = satRes.data.satelit;
+      const lyriScore = satRes.data.lyri_score;
       const urlGambar = satRes.data.gambar_sawah;
       
-      toast.success(`Scan berhasil via ${jenisSatelit}! NDVI: ${ndviRiil}`, { id: toastId, duration: 4000 });
+      toast.success(`Scan berhasil via ${jenisSatelit}! LYRI: ${lyriScore}`, { id: toastId, duration: 4000 });
 
       // 2. Setujui Lahan di Database
       await axios.put(`${API_URL}/user/verifikasi-lahan/${selectedLahan.id}`, {}, {
@@ -102,10 +103,18 @@ export default function KudSatellitePanel() {
 
       // Update State UI beserta URL Gambar Baru
       const updatedList = petaniList.map(p => 
-        p.id === selectedLahan.id ? { ...p, statusLahan: 'terverifikasi', ndvi: ndviRiil, gambarSawah: urlGambar } : p
+        p.id === selectedLahan.id
+          ? { ...p, statusLahan: 'terverifikasi', ndvi: ndviRiil, skor: lyriScore, gambarSawah: urlGambar }
+          : p
       );
       setPetaniList(updatedList);
-      setSelectedLahan({ ...selectedLahan, statusLahan: 'terverifikasi', ndvi: ndviRiil, gambarSawah: urlGambar });
+      setSelectedLahan({
+        ...selectedLahan,
+        statusLahan: 'terverifikasi',
+        ndvi: ndviRiil,
+        skor: lyriScore,
+        gambarSawah: urlGambar
+      });
 
     } catch (error) {
       toast.error(error.response?.data?.pesan || 'Satelit gagal memindai lahan.', { id: toastId });
@@ -170,8 +179,20 @@ export default function KudSatellitePanel() {
               center={selectedLahan.kordinat}
               radius={24}
               pathOptions={{ 
-                color: selectedLahan.skor >= 80 ? '#10b981' : selectedLahan.skor >= 60 ? '#f59e0b' : '#ef4444', 
-                fillColor: selectedLahan.skor >= 80 ? '#10b981' : selectedLahan.skor >= 60 ? '#f59e0b' : '#ef4444', 
+                color: selectedLahan.skor === null
+                  ? '#6b7280'
+                  : selectedLahan.skor >= 80
+                    ? '#10b981'
+                    : selectedLahan.skor >= 60
+                      ? '#f59e0b'
+                      : '#ef4444',
+                fillColor: selectedLahan.skor === null
+                  ? '#6b7280'
+                  : selectedLahan.skor >= 80
+                    ? '#10b981'
+                    : selectedLahan.skor >= 60
+                      ? '#f59e0b'
+                      : '#ef4444',
                 fillOpacity: 0.2, 
                 weight: 2 
               }}
@@ -224,7 +245,11 @@ export default function KudSatellitePanel() {
                     'text-gray-800'
                   } 
                />
-               <InfoCard title="Skor Validasi" value={`${selectedLahan.skor}/100`} tone="text-gray-800" />
+               <InfoCard
+                  title="LYRI V5"
+                  value={selectedLahan.skor === null ? 'Belum dinilai' : `${selectedLahan.skor}/100`}
+                  tone="text-gray-800"
+               />
              </div>
 
              {/* PANEL PRATINJAU GAMBAR SATELIT GEE */}
