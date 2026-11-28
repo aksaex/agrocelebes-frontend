@@ -1,11 +1,11 @@
 {
   "name": "Agro Celebes",
   "short_name": "AgroCelebes",
-  "description": "Platform Agri Logistik Digital & Space-Verified Credit",
+  "description": "Infrastruktur kliring rantai pasok dan pembiayaan input prapanen terverifikasi satelit.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#059669",
+  "theme_color": "#16a34a",
   "icons": [
     {
       "src": "/icon-192x192.png",

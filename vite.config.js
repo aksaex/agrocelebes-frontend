@@ -15,12 +15,14 @@ export default defineConfig({
       injectRegister: 'auto',
       includeAssets: ['logo.png', 'sawah.webp', 'aksa.png'],
       manifest: {
-        name: 'AgroCelebes',
+        name: 'Agro Celebes',
         short_name: 'AgroCelebes',
-        description: 'Platform Ekosistem Pertanian Digital Terintegrasi',
+        description: 'Infrastruktur kliring rantai pasok dan pembiayaan input prapanen terverifikasi satelit.',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
         theme_color: '#16a34a',
         background_color: '#ffffff',
-        display: 'standalone',
         icons: [
           {
             src: '/icon-192x192.png',

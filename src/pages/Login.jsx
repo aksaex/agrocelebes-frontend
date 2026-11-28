@@ -32,8 +32,9 @@ export default function Login() {
           toast.success(`Selamat datang, ${res.data.user.nama}!`, { id: toastId });
           navigate('/dashboard');
         }
-      } catch {
-        toast.error('Gagal masuk dengan Google.', { id: toastId });
+      } catch (err) {
+        const message = err.response?.data?.pesan || err.response?.data?.message || 'Gagal masuk dengan Google';
+        toast.error(message, { id: toastId });
       } finally {
         setLoading(false);
       }

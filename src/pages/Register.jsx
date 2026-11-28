@@ -14,6 +14,7 @@ export default function Register() {
   });
   
   const [koordinat, setKoordinat] = useState(null);
+  const [explicitConsent, setExplicitConsent] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -54,8 +55,9 @@ export default function Register() {
           toast.success(`Selamat datang kembali, ${res.data.user.nama}!`, { id: toastId });
           navigate('/dashboard');
         }
-      } catch {
-        toast.error('Gagal memverifikasi akun Google.', { id: toastId });
+      } catch (err) {
+        const message = err.response?.data?.pesan || err.response?.data?.message || 'Gagal masuk dengan Google';
+        toast.error(message, { id: toastId });
       } finally {
         setLoading(false);
       }
@@ -107,12 +109,19 @@ export default function Register() {
 
     setLoading(true);
     try {
-      const dataToSubmit = { ...formData, koordinat_lokasi: koordinat };
+      const validRoles = ['petani', 'kud', 'pabrik'];
+      const dataToSubmit = {
+        ...formData,
+        role: validRoles.includes(formData.role) ? formData.role : 'petani',
+        explicit_consent: true,
+        koordinat_lokasi: koordinat
+      };
       const response = await axios.post(import.meta.env.VITE_API_URL + '/auth/register', dataToSubmit);
       toast.success(response.data.pesan);
       setTimeout(() => navigate('/login'), 1500);
     } catch (error) {
-      toast.error(error.response?.data?.pesan || 'Terjadi kesalahan saat mendaftar');
+      const message = error.response?.data?.pesan || error.response?.data?.message || 'Terjadi kesalahan saat mendaftar';
+      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -201,6 +210,19 @@ export default function Register() {
                 {koordinat ? <CheckCircle2 size={20} /> : <MapPin size={20} className={isLocating ? 'animate-bounce text-blue-500' : ''} />}
               </button>
             </div>
+
+            <label className="flex items-start gap-3 rounded-xl border border-gray-200 bg-white p-3 text-sm text-gray-600">
+              <input
+                type="checkbox"
+                required
+                checked={explicitConsent}
+                onChange={(e) => setExplicitConsent(e.target.checked)}
+                className="mt-1 accent-green-600"
+              />
+              <span>
+                Saya menyetujui pemrosesan data pribadi untuk layanan Agro Celebes sesuai kebijakan UU PDP No. 27/2022.
+              </span>
+            </label>
 
             <button type="submit" disabled={loading || !koordinat} className="w-full bg-primary text-white py-3.5 rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-green-700 transition disabled:bg-gray-400 shadow-md mt-1">
               Daftar
